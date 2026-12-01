@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
+import { test, type TestInfo } from "@playwright/test";
 import { buildDirOf, portalName } from "./env.ts";
 import { GeneratedPortal, type ApimaticConfig } from "./artifacts.ts";
 
@@ -68,8 +69,11 @@ export async function generateScenario(
   try {
     const { command, code, output } = await runGenerate(root, flags);
     if (code !== 0) {
+      const log = await keepBuildLog(root, name);
       throw new Error(
-        `${command} exited with code ${code}. Last of its output:\n` + tail(output, 30),
+        `${command} exited with code ${code}. Last of its output:\n` +
+          tail(output, 30) +
+          (log ? `\nThe CLI's full build log is kept at ${log}` : ""),
       );
     }
     return new GeneratedPortal(root, cleanOutput(output));
@@ -78,6 +82,35 @@ export async function generateScenario(
     removeRoot(root);
     throw error;
   }
+}
+
+/**
+ * When the portal build fails, the CLI writes its full log to
+ * `portal/apimatic-debug/build.log` — inside the temp folder that's about to
+ * be deleted. This copies it into the test's output folder (test-results/,
+ * which CI uploads on failure) and attaches it to the report, so the log that
+ * explains the failure survives the run. Returns where the copy went, or
+ * undefined when the CLI wrote no log (it refused the build before building).
+ *
+ * Outside a Playwright test there's no output folder, so the copy goes to the
+ * OS temp folder instead.
+ */
+async function keepBuildLog(root: string, name: string): Promise<string | undefined> {
+  const log = path.join(root, "portal", "apimatic-debug", "build.log");
+  if (!fs.existsSync(log)) return undefined;
+
+  let info: TestInfo | undefined;
+  try {
+    info = test.info();
+  } catch {
+    // Not inside a test or hook.
+  }
+  const file = `build-${slug(name)}.log`;
+  const kept = info ? info.outputPath(file) : path.join(os.tmpdir(), `${Date.now()}-${file}`);
+  fs.mkdirSync(path.dirname(kept), { recursive: true });
+  fs.copyFileSync(log, kept);
+  await info?.attach(`CLI build log — ${name}`, { path: kept, contentType: "text/plain" });
+  return kept;
 }
 
 /** Makes the temp scenario folder: a copy of the build's `src/`, with `changes` applied. */

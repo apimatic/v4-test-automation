@@ -282,6 +282,14 @@ by its exact version, resolved from npm on every run, so a newer release
 behind a range or tag (`2`, `beta`) is always installed fresh and only a
 repeat of the same version is restored. Each job uploads its own
 `playwright-report-<job>-…` and, on failure, `test-results-<job>-…`.
+
+When a portal build fails, the CLI writes its full log to
+`portal/apimatic-debug/build.log`, which names the real cause where the
+console shows only the last lines. A failed scenario's log is copied into
+`test-results/` and attached to its test in the report (`generateScenario()`
+would otherwise delete it with the temp folder), and a generate step's log is
+uploaded with the job's failure output.
+
 [ADR 0010](docs/adr/0010-parallel-ci-jobs.md) has the reasoning.
 
 The jobs live in one reusable workflow, `portal-stages.yml`, which both

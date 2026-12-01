@@ -4,6 +4,11 @@ name: Portal test stages
 # CLI) and portal-tests-cli-dev.yml (a CLI built from source). Each stage is
 # its own job, so a failing one goes red — with its own report to download —
 # as soon as it finishes. docs/adr/0010-parallel-ci-jobs.md has the reasoning.
+#
+# When a portal build fails, the CLI's full log is what explains it. A failed
+# job's "failure output" carries test-results/ (where generateScenario() keeps
+# a failed scenario's build.log) and each generate step's
+# test-builds/<build>/portal/apimatic-debug/.
 
 on:
   workflow_call:
@@ -72,7 +77,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: test-results-artifacts-${{ inputs.report-suffix }}
-          path: test-results/
+          path: |
+            test-results/
+            test-builds/*/portal/apimatic-debug/
           retention-days: 30
           if-no-files-found: ignore
 
@@ -128,7 +135,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: test-results-visual-${{ inputs.report-suffix }}
-          path: test-results/
+          path: |
+            test-results/
+            test-builds/*/portal/apimatic-debug/
           retention-days: 30
           if-no-files-found: ignore
 
@@ -197,7 +206,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: test-results-functional-${{ matrix.build }}-${{ inputs.report-suffix }}
-          path: test-results/
+          path: |
+            test-results/
+            test-builds/*/portal/apimatic-debug/
           retention-days: 30
           if-no-files-found: ignore
 
@@ -236,6 +247,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: test-results-analytics-${{ inputs.report-suffix }}
-          path: test-results/
+          path: |
+            test-results/
+            test-builds/*/portal/apimatic-debug/
           retention-days: 30
           if-no-files-found: ignore
