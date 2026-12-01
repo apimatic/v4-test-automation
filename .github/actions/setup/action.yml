@@ -1,0 +1,170 @@
+name: Set up a test job
+description: >-
+  Node, pnpm, the test dependencies, Chromium, and the APIMatic CLI with
+  http-server, logged in for the run's environment. Every job in
+  portal-tests.yml starts with this, so they all set up the same way.
+
+inputs:
+  cli-version:
+    description: >-
+      The @apimatic/cli version to install: an exact version, a range (2) or a
+      dist-tag (beta). Resolved to an exact version on every run.
+    required: true
+  environment:
+    description: dev or prod — which APIMatic account and API the CLI uses.
+    required: true
+  auth-key:
+    description: The APIMatic auth key for that environment.
+    required: true
+  dev-base-url:
+    description: APIMATIC_BASE_URL for dev. Required when environment is dev.
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Setup pnpm
+      uses: pnpm/action-setup@v4
+
+    - name: Setup Node
+      uses: actions/setup-node@v4
+      with:
+        node-version: "24.14.0"
+        cache: pnpm
+        cache-dependency-path: pnpm-lock.yaml
+
+    - name: Install test dependencies
+      shell: bash
+      run: pnpm install --frozen-lockfile
+
+    # Cached into the workspace rather than the user profile, where
+    # actions/cache misses every run and reinstalling costs minutes.
+    # PLAYWRIGHT_BROWSERS_PATH is set by the workflow.
+    - name: Cache Playwright browsers
+      uses: actions/cache@v4
+      with:
+        path: ${{ github.workspace }}\.playwright-browsers
+        key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+        restore-keys: playwright-${{ runner.os }}-
+
+    # No --with-deps: that installs OS-level libraries, a Linux concern that
+    # only burns minutes on a Windows runner.
+    - name: Install Chromium
+      shell: bash
+      run: pnpm exec playwright install chromium
+
+    # ---- the CLI ----------------------------------------------------------
+    # The install takes ~3.5 min, so it's cached — keyed on the EXACT version,
+    # resolved from npm on every run. A range or dist-tag ("2", "beta") that
+    # now points at a newer release gets a new key and a fresh install, so the
+    # cache never serves an old CLI in place of the latest one. Only a repeat
+    # of the same version restores instead of installing.
+    - name: Resolve the CLI version
+      id: cli
+      shell: bash
+      run: |
+        spec="${{ inputs.cli-version }}"
+        # A range can match several versions; npm lists them oldest first.
+        # No match prints an error object instead, which resolves to "".
+        resolved=$(npm view "@apimatic/cli@${spec}" version --json 2>/dev/null \
+          | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const v=JSON.parse(s||"null");console.log(typeof v==="string"?v:Array.isArray(v)?v.at(-1):"")})')
+        if [ -z "$resolved" ]; then
+          echo "::error::No published @apimatic/cli matches '${spec}'"
+          exit 1
+        fi
+        echo "@apimatic/cli@${spec} resolves to ${resolved}"
+        echo "version=${resolved}" >> "$GITHUB_OUTPUT"
+        # Its own prefix, so the cache holds the CLI and http-server and nothing else.
+        echo "${{ runner.temp }}\apimatic-cli" >> "$GITHUB_PATH"
+
+    # Restore and save are separate steps on purpose: actions/cache saves only
+    # at the end of a job that succeeded, so a run with a failing test would
+    # never store the CLI and the next run would install it again. Saved right
+    # after the install instead. On a new version every parallel job misses and
+    # installs; the first to finish saves, and the others' saves are skipped
+    # with a warning.
+    - name: Restore the cached CLI
+      id: cli-cache
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ runner.temp }}\apimatic-cli
+        key: apimatic-cli-${{ runner.os }}-${{ steps.cli.outputs.version }}
+
+    - name: Install the CLI and http-server
+      if: steps.cli-cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        npm install -g --prefix "${{ runner.temp }}\apimatic-cli" \
+          "@apimatic/cli@${{ steps.cli.outputs.version }}" http-server
+
+    - name: Cache the CLI
+      if: steps.cli-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: ${{ runner.temp }}\apimatic-cli
+        key: apimatic-cli-${{ runner.os }}-${{ steps.cli.outputs.version }}
+
+    # Guards the cache: what's on PATH must be the version just resolved.
+    - name: Check the CLI version
+      shell: bash
+      run: |
+        reported=$(apimatic --version)
+        echo "$reported"
+        http-server --version
+        case "$reported" in
+          "@apimatic/cli/${{ steps.cli.outputs.version }} "*) ;;
+          *) echo "::error::Expected @apimatic/cli ${{ steps.cli.outputs.version }}, got: ${reported}"; exit 1 ;;
+        esac
+
+    # Generation is subscription-gated, so a fresh runner has no credentials.
+    # Checked before login so the failure names the missing secret rather than
+    # surfacing as an opaque CLI error several steps later.
+    #
+    # The key is chosen by environment: the two accounts have their own
+    # subscriptions, so which one runs decides which languages are allowed —
+    # and therefore which SDK artifacts the generator is even able to produce.
+    - name: Check the auth key is configured
+      shell: bash
+      env:
+        AUTH_KEY: ${{ inputs.auth-key }}
+        APIMATIC_ENV: ${{ inputs.environment }}
+      run: |
+        echo "environment: $APIMATIC_ENV"
+        if [ -z "$AUTH_KEY" ]; then
+          secret="APIMATIC_AUTH_KEY_$(echo "$APIMATIC_ENV" | tr '[:lower:]' '[:upper:]')"
+          echo "::error::${secret} is not set. The APIMatic CLI needs it to generate a portal."
+          echo "::error::Add it with: gh secret set ${secret} --repo apimatic/v4-test-automation"
+          exit 1
+        fi
+        echo "auth key for $APIMATIC_ENV is present"
+
+    # The CLI chooses its environment from APIMATIC_BASE_URL — three base
+    # URLs separated by `;`: API, auth, and package publishing. Unset, it
+    # talks to prod, so a dev run would otherwise send the dev key to prod.
+    # Written to GITHUB_ENV so login and every generation in the later steps
+    # hit the same environment. Prod needs nothing: it's the CLI's default.
+    - name: Point the CLI at dev
+      if: inputs.environment == 'dev'
+      shell: bash
+      env:
+        DEV_BASE_URL: ${{ inputs.dev-base-url }}
+      run: |
+        if [ -z "$DEV_BASE_URL" ]; then
+          echo "::error::DEV_APIMATIC_BASE_URL is not set, so the CLI would talk to prod."
+          echo "::error::Add it with: gh secret set DEV_APIMATIC_BASE_URL --repo apimatic/v4-test-automation"
+          exit 1
+        fi
+        echo "APIMATIC_BASE_URL=$DEV_BASE_URL" >> "$GITHUB_ENV"
+        echo "APIMATIC_BASE_URL set for the remaining steps"
+
+    - name: Authenticate the CLI
+      shell: bash
+      env:
+        AUTH_KEY: ${{ inputs.auth-key }}
+      run: |
+        apimatic auth login --auth-key "$AUTH_KEY"
+        # Prints the account and its allowed languages — worth having in the
+        # log, because a subscription that doesn't cover a declared language
+        # is a plausible cause of a missing SDK artifact.
+        apimatic auth status

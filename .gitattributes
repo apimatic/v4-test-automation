@@ -6,6 +6,8 @@
 # verbatim (twoslash code blocks, for one), so a CRLF checkout on the Windows
 # runner leaks carriage returns into llms-full.txt and fails its baseline.
 test-builds/** text=auto eol=lf
+# Scenario fixtures become build inputs too.
+fixtures/** text=auto eol=lf
 
 # Snapshot baselines are compared byte-for-byte — never let git touch them.
 *.png binary

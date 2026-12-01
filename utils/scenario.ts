@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { buildDirOf, portalName } from "./env.ts";
 import { GeneratedPortal, type ApimaticConfig } from "./artifacts.ts";
 
@@ -37,6 +37,12 @@ export type ScenarioOptions = {
    * name it when a suite is tied to one build, like the nav.json suite.
    */
   build?: string;
+  /**
+   * Extra `apimatic portal generate` flags, e.g. `["--no-analytics"]`. Only
+   * bare `--flag` switches: the command runs through a shell, so anything else
+   * is refused rather than escaped.
+   */
+  flags?: string[];
 };
 
 /**
@@ -52,10 +58,15 @@ export async function generateScenario(
   changes: ScenarioChanges = {},
   options: ScenarioOptions = {},
 ): Promise<GeneratedPortal> {
+  const flags = options.flags ?? [];
+  const unsafe = flags.filter((flag) => !/^--[a-z][a-z-]*$/.test(flag));
+  if (unsafe.length > 0) {
+    throw new Error(`Scenario flags must be bare --switches, got ${unsafe.join(", ")}`);
+  }
   const root = copyBuild(name, changes, options);
 
   try {
-    const { command, code, output } = await runGenerate(root);
+    const { command, code, output } = await runGenerate(root, flags);
     if (code !== 0) {
       throw new Error(
         `${command} exited with code ${code}. Last of its output:\n` + tail(output, 30),
@@ -142,8 +153,9 @@ export function applyChanges(src: string, changes: ScenarioChanges): void {
  */
 function runGenerate(
   input: string,
+  flags: string[],
 ): Promise<{ command: string; code: number | null; output: string }> {
-  const command = `apimatic portal generate --input "${input}" --force`;
+  const command = [`apimatic portal generate --input "${input}" --force`, ...flags].join(" ");
   return new Promise((resolve, reject) => {
     const child = spawn(command, { shell: true });
     let output = "";
@@ -202,6 +214,58 @@ export function cliWarnings(output: string): string[] {
   return cliBlocks(output)
     .filter((b) => b.symbol === "▲")
     .map((b) => b.lines.join("\n"));
+}
+
+let installedVersion: string | undefined;
+
+/**
+ * The installed CLI's version, e.g. "2.3.0" or "2.3.0-beta.2", read once from
+ * `apimatic --version` ("@apimatic/cli/2.3.0 win32-x64 node-v22…").
+ */
+export function cliVersion(): string {
+  if (installedVersion === undefined) {
+    const result = spawnSync("apimatic --version", { shell: true, encoding: "utf-8" });
+    const match = `${result.stdout}`.match(/@apimatic\/cli\/(\S+)/);
+    if (!match) {
+      throw new Error(
+        `Couldn't read the CLI version from \`apimatic --version\`:\n${result.stdout}${result.stderr}`,
+      );
+    }
+    installedVersion = match[1];
+  }
+  return installedVersion;
+}
+
+/**
+ * True when the installed CLI is `minimum` or newer, for suites that cover a
+ * feature older CLIs refuse. A prerelease of `minimum` (2.3.0-beta.2) counts
+ * as older, which is how semver orders them.
+ *
+ * A CLI built from source reports `0.0.0-semantically-released` — the
+ * placeholder semantic-release replaces at publish time. That's the unreleased
+ * CLI the portal-tests-cli-dev workflow installs, newer than any release, so
+ * it counts as new enough for everything.
+ */
+export function cliAtLeast(minimum: string): boolean {
+  if (isSourceBuild(cliVersion())) return true;
+  const parse = (v: string) => {
+    const [core, pre] = v.split("-", 2);
+    return { parts: core.split(".").map(Number), pre };
+  };
+  const have = parse(cliVersion());
+  const want = parse(minimum);
+  for (let i = 0; i < 3; i++) {
+    const a = have.parts[i] ?? 0;
+    const b = want.parts[i] ?? 0;
+    if (a !== b) return a > b;
+  }
+  // Same x.y.z: a prerelease is older than the release.
+  return !have.pre || Boolean(want.pre);
+}
+
+/** True for the version a CLI built from source reports, before semantic-release sets one. */
+export function isSourceBuild(version: string): boolean {
+  return version.startsWith("0.0.0-semantically-released");
 }
 
 function slug(name: string): string {

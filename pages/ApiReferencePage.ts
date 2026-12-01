@@ -72,6 +72,15 @@ export class ApiReferencePage extends DocsPage {
    * matched by its "Server URL" label.
    */
   readonly serverDialog: Locator;
+  /**
+   * The response example's copy button. The example has no figcaption; its
+   * header holds "Example Response", a "Response status" picker and this
+   * button, outside the `<figure>`. So find the innermost block holding the
+   * picker (`last()` — ancestors come first in document order).
+   */
+  readonly responseExampleCopyButton: Locator;
+  /** The playground's request snippet — the code block captioned "Request" (its "cURL" is a label beside the copy button). */
+  readonly playgroundRequestSnippet: Locator;
 
   constructor(page: Page) {
     super(page);
@@ -115,6 +124,28 @@ export class ApiReferencePage extends DocsPage {
     this.serverDialog = page
       .getByRole("dialog")
       .filter({ has: page.getByText("Server URL", { exact: true }) });
+    this.responseExampleCopyButton = this.pageContent
+      .locator("div")
+      .filter({ has: page.getByRole("combobox", { name: "Response status" }) })
+      .last()
+      .getByRole("button", { name: /^(Copy Text|Copied)$/ });
+    this.playgroundRequestSnippet = this.titledCodeBlock("Request", this.playground);
+  }
+
+  /** A code sample's language tab — "cURL", "C#", "Python", "TypeScript". */
+  codeSampleTab(language: string): Locator {
+    return this.pageContent.getByRole("tab", { name: language, exact: true });
+  }
+
+  /** Switch the code samples to another language. */
+  async selectCodeSample(language: string): Promise<void> {
+    await this.codeSampleTab(language).click();
+    await this.codeSample(language).waitFor({ state: "visible" });
+  }
+
+  /** Copy the sample in one language's tab — it must be the selected one. */
+  async copyCodeSample(language: string): Promise<void> {
+    await this.codeSample(language).getByRole("button").click();
   }
 
   /**

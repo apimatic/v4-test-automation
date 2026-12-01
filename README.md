@@ -65,6 +65,7 @@ pnpm test                # all three projects
 pnpm test:artifacts      # stage 1 — generates its own portals, no server
 pnpm test:visual         # stage 2
 PORTAL=auth pnpm test:functional   # stage 3 — also starts the API Tester
+pnpm test:analytics      # analytics + custom scripts (CLI 2.3.0+); any PORTAL
 
 # Portal Artifacts API — needs APIMATIC_AUTH_KEY, skipped without it
 pnpm test:sdk-docs              # petstore SDK docs vs baselines
@@ -251,6 +252,7 @@ utils/artifacts.ts         declared-vs-produced helpers, zip manifest reading
 utils/visual.ts            snapshot stability helpers
 utils/serve.ts             serves a scenario's generated portal (nav visual)
 utils/nav.ts               nav.json case helpers
+utils/analytics.ts         analytics scenario, served script paths, GA4 hit parsing
 pages/                     page objects — locators live here, never in tests
 tests/artifacts/<build>/   stage 1
 tests/visual/<build>/      stage 2
@@ -258,19 +260,32 @@ tests/functional/          stage 3
 api-tester/                trimmed API Tester the auth build's playground calls
 scripts/serve-portal.mts   generate + serve
 portal-snapshots/          committed visual baselines
+docs/adr/                  decision records — why the repo is built this way
 ```
 
 ## CI
 
-`.github/workflows/portal-tests.yml` runs the same pipeline on
-**windows-latest** (the baselines were captured there), each stage its own step:
+`.github/workflows/portal-tests.yml` runs the pipeline on **windows-latest**
+(the baselines were captured there) as parallel jobs, so a failing stage goes
+red, with its own report, as soon as it finishes:
 
-```
-install + authenticate the CLI  ->  artifacts  ->  generate  ->  visual  ->  visual nav.json  ->  generate auth  ->  functional
-```
+| Job | Runs |
+|---|---|
+| Artifacts | `pnpm test:artifacts` |
+| Visual | generate, `pnpm test:visual`, then the nav.json layouts (`pnpm test:nav:visual`, reported to `playwright-report/visual-nav`) |
+| Functional — auth / petstore / apimatic | one job per build: generate it, `pnpm test:functional` |
+| Functional — analytics | `pnpm test:analytics` |
 
-The nav.json layouts have their own step, which generates its own portals and
-reports to `playwright-report/visual-nav`.
+Every job starts with `.github/actions/setup`: Node, pnpm, Chromium, and the
+CLI with http-server, logged in for the run's environment. The CLI is cached
+by its exact version, resolved from npm on every run, so a newer release
+behind a range or tag (`2`, `beta`) is always installed fresh and only a
+repeat of the same version is restored. Each job uploads its own
+`playwright-report-<job>-…` and, on failure, `test-results-<job>-…`.
+[ADR 0010](docs/adr/0010-parallel-ci-jobs.md) has the reasoning.
+
+`portal-tests-cli-dev.yml`, which builds the CLI from source, still runs the
+stages one after another in a single job.
 
 ### Environments
 
@@ -304,6 +319,44 @@ release can't silently change the generated output and move every baseline. The
 `workflow_dispatch` inputs let you try another CLI version, or another build,
 without committing to either.
 
+## Analytics and custom scripts
+
+`portal.analytics` (GA4, Consent Mode) and `portal.scripts`, added in CLI
+2.3.0, have no build of their own. Every case is a copy of petstore with
+`analyticsScenario()` (`utils/analytics.ts`) applied: it adds the files in
+`fixtures/analytics/` (which mirrors `src/`), an "analytics" tab for their
+pages, a fake GA4 id with consent defaulting to `denied`, and six listed
+scripts, one or more per category. `qa-recorder.js` subscribes to the portal's
+events and keeps them on `window.__qaEvents`, which is what the tests read.
+Test titles carry the case IDs (L-01, C-07, …) of the manual QA run of CLI 2.3.0.
+
+| Stage | Where | What |
+|---|---|---|
+| artifacts | `tests/artifacts/analytics/` | each local script copied to its served path, with and without `--no-analytics` |
+| functional | `tests/functional/analytics/` | load order, `subscribe()`, every `docs_*` event, consent mode, `--no-analytics`, scripts that change the page |
+
+Each functional describe is one scenario: `analyticsPortal()` generates it,
+serves it on `SCENARIO_PORT` and stops it afterwards, as the nav.json suite
+does. A case changes more by passing its own changes through
+`analyticsScenario()` — the `--no-analytics`, no-consent-mode and `/docs`
+sub-path variants do. That's 8 generations per run; the files don't depend on
+each other, so they split across workers or shards as they are.
+
+The suites don't depend on `PORTAL`, so they're tagged `@analytics` and run on
+their own: `pnpm test:analytics`, and the "Functional — analytics" step in CI.
+`pnpm test:functional`, which CI runs once per build, leaves them out — otherwise
+they'd run once per build. They skip on a CLI older than 2.3.0, which refuses the build —
+so on push and PR they skip until `APIMATIC_CLI_VERSION` is bumped. They do
+run on a manual run with `cli_version` set to 2.3.0 or later, and in the
+unreleased-CLI workflow, whose source-built CLI counts as newest.
+
+No real tracking traffic leaves a run: `AnalyticsProbe.attach(page)`
+(`pages/AnalyticsProbe.ts`) answers GA4's `/g/collect` and Mixpanel locally and
+records the GA hits. The Google tag itself still loads from
+googletagmanager.com, since it's what sets the cookies and applies consent — so
+these tests need internet access. The CLI's refusals of a bad `portal.scripts`
+entry are covered by the test-v4-cli skill, not here.
+
 ## Known issues in the petstore build
 
 - **`/components/mermaid/` crashes at runtime.** It serves HTTP 200, but the
@@ -311,9 +364,8 @@ without committing to either.
   and the shell never mounts. Generation reports no error. The route is left
   out of `config/portals.ts` rather than left failing — add it back once the
   component is provided.
-- **Declared SDK versions don't reach the manifests.** `apimatic.json` declares
-  typescript `2.4.0`, python `1.0.3` and csharp `3.1.2`; the archives ship
-  `1.0.26`, `1.0.26` and no `<Version>` element at all. Package *names* are
-  correct in all three. The check is marked `test.fail()` — it keeps reporting
-  the mismatch without turning CI red for everything else, and Playwright flags
-  it the moment it starts passing. Remove that line when it's fixed.
+- **"View source points at the declared branch" is skipped.** The artifacts
+  check (`tests/artifacts/petstore/artifacts.test.ts`) was switched to
+  `test.skip` on 2026-11-18 because it was failing. A skipped test won't report
+  when the cause is fixed, so re-enable it by hand and see whether it passes.
+  See [ADR 0009](docs/adr/0009-known-defects-test-fail.md).

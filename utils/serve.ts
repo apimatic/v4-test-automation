@@ -1,4 +1,7 @@
+import fs from "node:fs";
+import path from "node:path";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import type { ApimaticConfig, GeneratedPortal } from "./artifacts.ts";
 
 /**
  * Serves a scenario's generated portal for the browser suites.
@@ -106,4 +109,29 @@ function stop(child: ChildProcess): void {
       // Already gone.
     }
   }
+}
+
+/**
+ * Serves a scenario's generated portal at the path its `portal.site.url`
+ * names. A portal built for https://example.com/docs links everything under
+ * `/docs/`, so it's copied into `<root>/site/docs/` and `<root>/site` is
+ * served; a root portal is served as is. The copy goes with the scenario's
+ * temp folder on `cleanup()`.
+ */
+export async function serveGenerated(portal: GeneratedPortal): Promise<ServedPortal> {
+  const basePath = sitePath(portal.config());
+  if (!basePath) return serveDir(portal.outDir);
+
+  const siteRoot = path.join(portal.root, "site");
+  fs.rmSync(siteRoot, { recursive: true, force: true });
+  fs.cpSync(portal.outDir, path.join(siteRoot, ...basePath.split("/").filter(Boolean)), {
+    recursive: true,
+  });
+  return serveDir(siteRoot);
+}
+
+/** The path part of `portal.site.url` without a trailing slash: "/docs", or "" for a root portal. */
+export function sitePath(config: ApimaticConfig): string {
+  const url = config.portal?.site?.url;
+  return url ? new URL(url).pathname.replace(/\/$/, "") : "";
 }

@@ -22,27 +22,37 @@ const requestedProjects = (() => {
 const artifactsOnly =
   requestedProjects.length > 0 && requestedProjects.every((p) => p === "artifacts");
 
+/** The --grep patterns of this run. */
+const grepPatterns = (() => {
+  const args = process.argv;
+  return args.flatMap((arg, i) =>
+    arg.startsWith("--grep=") ? [arg.slice("--grep=".length)]
+    : arg === "--grep" || arg === "-g" ? [args[i + 1]]
+    : [],
+  );
+})();
+const grepOnly = (tag: string) => grepPatterns.length > 0 && grepPatterns.every((g) => g === tag);
+
 /**
  * True when this run is only the nav.json tests (`--grep @nav`). Each of their
  * scenarios generates and serves its own portal (utils/serve.ts), so the
  * committed build's server would be a wasted generation here too.
  */
-const navOnly = (() => {
-  const args = process.argv;
-  const grep = args.flatMap((arg, i) =>
-    arg.startsWith("--grep=") ? [arg.slice("--grep=".length)]
-    : arg === "--grep" || arg === "-g" ? [args[i + 1]]
-    : [],
-  );
-  return grep.length > 0 && grep.every((g) => g === "@nav");
-})();
+const navOnly = grepOnly("@nav");
+
+/**
+ * True when this run is only the analytics suites (`--grep @analytics`). Like
+ * the nav.json tests, every scenario generates and serves its own copy of
+ * petstore, and none calls the API Tester.
+ */
+const analyticsOnly = grepOnly("@analytics");
 
 /**
  * True when this run includes the functional project. Its playground calls go
  * to the API Tester, so it's started only then.
  */
 const runsFunctional =
-  requestedProjects.length === 0 || requestedProjects.includes("functional");
+  !analyticsOnly && (requestedProjects.length === 0 || requestedProjects.includes("functional"));
 
 /**
  * Where this run writes its failure output and HTML report: one folder per
@@ -56,10 +66,13 @@ const runsFunctional =
  * Functional also carries the build, e.g. functional-auth: CI runs it once per
  * build, and the second run would otherwise wipe the first one's report.
  * A nav.json run (`--grep @nav`) is marked the same way, e.g. visual-nav, since
- * CI runs it right after the main visual run.
+ * CI runs it right after the main visual run. An analytics run
+ * (`--grep @analytics`) writes to functional-analytics: it doesn't depend on
+ * PORTAL, so it's its own run rather than one per build.
  */
 const runName =
   requestedProjects.length !== 1 ? (navOnly ? "all-nav" : "all")
+  : analyticsOnly ? `${requestedProjects[0]}-analytics`
   : requestedProjects[0] === "functional" ? `functional-${portalName()}`
   : navOnly ? `${requestedProjects[0]}-nav`
   : requestedProjects[0];
@@ -162,7 +175,7 @@ export default defineConfig({
    * timing stand alone; this then only has to serve.
    */
   webServer: [
-    ...(usingExternalPortal() || artifactsOnly || navOnly
+    ...(usingExternalPortal() || artifactsOnly || navOnly || analyticsOnly
       ? []
       : [
           {
