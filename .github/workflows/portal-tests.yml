@@ -27,145 +27,91 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# Every stage is its own job, and they run side by side: a failing stage goes
+# red — with its own report to download — as soon as it finishes, rather than
+# at the end of one long job. Each job starts with .github/actions/setup.
+# docs/adr/0010-parallel-ci-jobs.md has the reasoning.
+
+env:
+  # dev unless a manual run asks for prod. Pushes and PRs stay on dev so
+  # routine CI never spends against the production account.
+  APIMATIC_ENV: ${{ inputs.environment || 'dev' }}
+  PORTAL: ${{ inputs.build || 'petstore' }}
+  PORTAL_PORT: "8080"
+  PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}\.playwright-browsers
+  # Pinned so a new CLI release can't silently change the generated output
+  # and move every baseline. Bump deliberately; the workflow_dispatch input
+  # above lets you try a version without committing to it.
+  # beta.8 is what the llms-full.txt baseline (#18) was recorded with, and
+  # every suite was verified on it. beta.1 rejects nav.json's "tabs", which
+  # petstore's own nav.json now uses.
+  APIMATIC_CLI_VERSION: 2.0.0-beta.8
+
 jobs:
-  test:
+  # ---- stage 1 ----------------------------------------------------------
+  # Each scenario copies src/ to a temp folder, edits it, and generates its
+  # own portal — so this needs the CLI authenticated but no generate step,
+  # and Playwright skips the web server for it.
+  artifacts:
+    name: Artifacts
     runs-on: windows-latest
-    # Includes up to ~15 min for the Portal Artifacts test and ~5 min for the
-    # nav.json visual step, which generates a portal per scenario.
-    timeout-minutes: 75
-
-    env:
-      # dev unless a manual run asks for prod. Pushes and PRs stay on dev so
-      # routine CI never spends against the production account.
-      APIMATIC_ENV: ${{ inputs.environment || 'dev' }}
-      PORTAL: ${{ inputs.build || 'petstore' }}
-      PORTAL_PORT: "8080"
-      PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}\.playwright-browsers
-      # Pinned so a new CLI release can't silently change the generated output
-      # and move every baseline. Bump deliberately; the workflow_dispatch input
-      # above lets you try a version without committing to it.
-      # beta.8 is what the llms-full.txt baseline (#18) was recorded with, and
-      # every suite was verified on it. beta.1 rejects nav.json's "tabs", which
-      # petstore's own nav.json now uses.
-      APIMATIC_CLI_VERSION: 2.0.0-beta.8
-
+    timeout-minutes: 30
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-
-      - name: Setup Node
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
         with:
-          node-version: "24.14.0"
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
+          cli-version: ${{ inputs.cli_version || env.APIMATIC_CLI_VERSION }}
+          environment: ${{ env.APIMATIC_ENV }}
+          auth-key: ${{ (inputs.environment || 'dev') == 'prod' && secrets.APIMATIC_AUTH_KEY_PROD || secrets.APIMATIC_AUTH_KEY_DEV }}
+          dev-base-url: ${{ secrets.DEV_APIMATIC_BASE_URL }}
 
-      - name: Install test dependencies
-        run: pnpm install --frozen-lockfile
-
-      # Cached into the workspace rather than the user profile, where
-      # actions/cache misses every run and reinstalling costs minutes.
-      - name: Cache Playwright browsers
-        uses: actions/cache@v4
-        with:
-          path: ${{ github.workspace }}\.playwright-browsers
-          key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: playwright-${{ runner.os }}-
-
-      # No --with-deps: that installs OS-level libraries, a Linux concern that
-      # only burns minutes on a Windows runner.
-      - name: Install Chromium
-        run: pnpm exec playwright install chromium
-
-      # ---- CLI flow -------------------------------------------------------
-      - name: Install the APIMatic CLI and http-server
-        shell: bash
-        run: |
-          version="${{ inputs.cli_version || env.APIMATIC_CLI_VERSION }}"
-          echo "installing @apimatic/cli@${version}"
-          npm install -g "@apimatic/cli@${version}" http-server
-          apimatic --version
-          http-server --version
-
-      # Generation is subscription-gated, so a fresh runner has no credentials.
-      # Checked before login so the failure names the missing secret rather than
-      # surfacing as an opaque CLI error several steps later.
-      #
-      # The key is chosen by environment: the two accounts have their own
-      # subscriptions, so which one runs decides which languages are allowed —
-      # and therefore which SDK artifacts the generator is even able to produce.
-      - name: Check the auth key is configured
-        shell: bash
-        env:
-          AUTH_KEY: ${{ (inputs.environment || 'dev') == 'prod' && secrets.APIMATIC_AUTH_KEY_PROD || secrets.APIMATIC_AUTH_KEY_DEV }}
-        run: |
-          echo "environment: $APIMATIC_ENV"
-          if [ -z "$AUTH_KEY" ]; then
-            secret="APIMATIC_AUTH_KEY_$(echo "$APIMATIC_ENV" | tr '[:lower:]' '[:upper:]')"
-            echo "::error::${secret} is not set. The APIMatic CLI needs it to generate a portal."
-            echo "::error::Add it with: gh secret set ${secret} --repo apimatic/v4-test-automation"
-            exit 1
-          fi
-          echo "auth key for $APIMATIC_ENV is present"
-
-      # The CLI chooses its environment from APIMATIC_BASE_URL — three base
-      # URLs separated by `;`: API, auth, and package publishing. Unset, it
-      # talks to prod, so a dev run would otherwise send the dev key to prod.
-      # Written to GITHUB_ENV so login and every generation in the later steps
-      # hit the same environment. Prod needs nothing: it's the CLI's default.
-      - name: Point the CLI at dev
-        if: ${{ (inputs.environment || 'dev') == 'dev' }}
-        shell: bash
-        env:
-          DEV_BASE_URL: ${{ secrets.DEV_APIMATIC_BASE_URL }}
-        run: |
-          if [ -z "$DEV_BASE_URL" ]; then
-            echo "::error::DEV_APIMATIC_BASE_URL is not set, so the CLI would talk to prod."
-            echo "::error::Add it with: gh secret set DEV_APIMATIC_BASE_URL --repo apimatic/v4-test-automation"
-            exit 1
-          fi
-          echo "APIMATIC_BASE_URL=$DEV_BASE_URL" >> "$GITHUB_ENV"
-          echo "APIMATIC_BASE_URL set for the remaining steps"
-
-      - name: Authenticate the CLI
-        shell: bash
-        env:
-          AUTH_KEY: ${{ (inputs.environment || 'dev') == 'prod' && secrets.APIMATIC_AUTH_KEY_PROD || secrets.APIMATIC_AUTH_KEY_DEV }}
-        run: |
-          apimatic auth login --auth-key "$AUTH_KEY"
-          # Prints the account and its allowed languages — worth having in the
-          # log, because a subscription that doesn't cover a declared language
-          # is a plausible cause of a missing SDK artifact.
-          apimatic auth status
-
-      # ---- stage 1 --------------------------------------------------------
-      # Each scenario copies src/ to a temp folder, edits it, and generates its
-      # own portal — so this needs the CLI authenticated, but not the generate
-      # step below, and Playwright skips the web server for it.
       - name: Artifacts — produced vs declared
         run: pnpm test:artifacts
 
-      # ---- generate -------------------------------------------------------
-      # The committed build, generated once, for the browser stages to serve.
+      - name: Upload Playwright report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report-artifacts-${{ env.APIMATIC_ENV }}
+          path: playwright-report/
+          retention-days: 30
+
+      - name: Upload failure output
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results-artifacts-${{ env.APIMATIC_ENV }}
+          path: test-results/
+          retention-days: 30
+          if-no-files-found: ignore
+
+  # ---- stage 2 ----------------------------------------------------------
+  visual:
+    name: Visual
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+        with:
+          cli-version: ${{ inputs.cli_version || env.APIMATIC_CLI_VERSION }}
+          environment: ${{ env.APIMATIC_ENV }}
+          auth-key: ${{ (inputs.environment || 'dev') == 'prod' && secrets.APIMATIC_AUTH_KEY_PROD || secrets.APIMATIC_AUTH_KEY_DEV }}
+          dev-base-url: ${{ secrets.DEV_APIMATIC_BASE_URL }}
+
+      # The build the `build` input names, generated once for Playwright's
+      # server to serve (PORTAL_PREBUILT) instead of regenerating it.
       - name: Generate the portal
-        if: always()
         id: portal-generate
         run: pnpm portal:generate
 
-      # PORTAL_PREBUILT so the server (which Playwright starts for the browser
-      # projects) serves what we just generated instead of regenerating it.
-
-      # ---- stage 2 --------------------------------------------------------
       - name: Visual
         if: ${{ !cancelled() && steps.portal-generate.outcome == 'success' }}
         env:
           PORTAL_PREBUILT: "1"
         run: pnpm test:visual
 
-      # The nav.json layouts that build (~5 min). Each scenario generates its
+      # The nav.json layouts that build (~4 min). Each scenario generates its
       # own copy of petstore and serves it on its worker's port (8090-8092), so
       # this needs neither the generate step above nor the 8080 server, and
       # runs even if they failed. Three scenarios run at once: generation is
@@ -175,93 +121,11 @@ jobs:
         if: ${{ !cancelled() }}
         run: pnpm test:nav:visual
 
-      # ---- stage 3 --------------------------------------------------------
-      # Functional runs against the auth build, whose playground calls the API
-      # Tester (api-tester/, trimmed from the private repo) on localhost:3000.
-      # Playwright starts the API Tester itself (webServer in playwright.config.ts),
-      # because a server started in its own step doesn't outlive that step.
-
-      - name: Generate the auth portal
-        id: auth-portal
-        if: always()
-        env:
-          PORTAL: auth
-        run: pnpm portal:generate
-
-      - name: Functional
-        if: ${{ !cancelled() && steps.auth-portal.outcome == 'success' }}
-        shell: bash
-        env:
-          PORTAL: auth
-          PORTAL_PREBUILT: "1"
-        run: pnpm test:functional
-
-      # ---- stage 3, petstore build ----------------------------------------
-      # The petstore playground: server selection and server variables
-      # (tests/functional/petstore/). The spec's servers don't resolve, so the
-      # tests intercept the calls themselves; no API Tester, no secrets.
-      # Generated explicitly rather than reusing "Generate the portal", which
-      # builds whatever the `build` input names.
-      - name: Generate the petstore portal
-        id: petstore-portal
-        if: always()
-        env:
-          PORTAL: petstore
-        run: pnpm portal:generate
-
-      - name: Functional — petstore
-        if: ${{ !cancelled() && steps.petstore-portal.outcome == 'success' }}
-        shell: bash
-        env:
-          PORTAL: petstore
-          PORTAL_PREBUILT: "1"
-        run: pnpm test:functional
-
-      # ---- stage 3, apimatic build ----------------------------------------
-      # The apimatic build's playground calls the real https://api.apimatic.io
-      # (the spec's only server), so this always hits prod with the prod key,
-      # whichever environment the run targets. Every run starts a real
-      # generation on that account.
-      - name: Generate the apimatic portal
-        id: apimatic-portal
-        if: always()
-        env:
-          PORTAL: apimatic
-        run: pnpm portal:generate
-
-      # Up to ~15 minutes: the test polls until the API finishes generating.
-      # The key is checked here because the test skips itself without one,
-      # which would read as a pass.
-      - name: Functional — Portal Artifacts API
-        if: ${{ !cancelled() && steps.apimatic-portal.outcome == 'success' }}
-        shell: bash
-        env:
-          PORTAL: apimatic
-          PORTAL_PREBUILT: "1"
-          APIMATIC_AUTH_KEY: ${{ secrets.APIMATIC_AUTH_KEY_PROD }}
-        run: |
-          if [ -z "$APIMATIC_AUTH_KEY" ]; then
-            echo "::error::APIMATIC_AUTH_KEY_PROD is not set. The Portal Artifacts test calls api.apimatic.io with it."
-            echo "::error::Add it with: gh secret set APIMATIC_AUTH_KEY_PROD --repo apimatic/v4-test-automation"
-            exit 1
-          fi
-          pnpm test:functional
-
-      # ---- stage 3, analytics ----------------------------------------------
-      # portal.analytics and portal.scripts (tests/functional/analytics/). Each
-      # describe generates and serves its own copy of petstore, so this needs no
-      # generate step, and runs once here rather than in every functional step
-      # (`test:functional` leaves @analytics out). Skips itself on a CLI older
-      # than 2.3.0.
-      - name: Functional — analytics
-        if: ${{ !cancelled() }}
-        run: pnpm test:analytics
-
       - name: Upload Playwright report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-report-${{ inputs.build || 'petstore' }}-${{ inputs.environment || 'dev' }}
+          name: playwright-report-visual-${{ env.PORTAL }}-${{ env.APIMATIC_ENV }}
           path: playwright-report/
           retention-days: 30
 
@@ -271,8 +135,112 @@ jobs:
         if: ${{ failure() }}
         uses: actions/upload-artifact@v4
         with:
-          name: test-results-${{ inputs.build || 'petstore' }}-${{ inputs.environment || 'dev' }}
-          path: |
-            test-results/
+          name: test-results-visual-${{ env.PORTAL }}-${{ env.APIMATIC_ENV }}
+          path: test-results/
+          retention-days: 30
+          if-no-files-found: ignore
+
+  # ---- stage 3, one job per build ----------------------------------------
+  #   auth      the playground against the API Tester (api-tester/, trimmed
+  #             from the private repo) on localhost:3000. Playwright starts it
+  #             itself (webServer), because a server started in its own step
+  #             doesn't outlive that step.
+  #   petstore  server selection, server variables and parameters. The spec's
+  #             servers don't resolve, so the tests intercept the calls.
+  #   apimatic  the Portal Artifacts API. Its playground calls the real
+  #             https://api.apimatic.io, so this always uses the prod key,
+  #             whichever environment the run targets, and every run starts a
+  #             real generation on that account. Up to ~15 minutes: the test
+  #             polls until the API finishes generating.
+  # Each build is generated explicitly rather than taken from the `build`
+  # input. `test:functional` leaves out @analytics, which has its own job.
+  functional:
+    name: Functional — ${{ matrix.build }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        build: [auth, petstore, apimatic]
+    env:
+      PORTAL: ${{ matrix.build }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+        with:
+          cli-version: ${{ inputs.cli_version || env.APIMATIC_CLI_VERSION }}
+          environment: ${{ env.APIMATIC_ENV }}
+          auth-key: ${{ (inputs.environment || 'dev') == 'prod' && secrets.APIMATIC_AUTH_KEY_PROD || secrets.APIMATIC_AUTH_KEY_DEV }}
+          dev-base-url: ${{ secrets.DEV_APIMATIC_BASE_URL }}
+
+      - name: Generate the ${{ matrix.build }} portal
+        run: pnpm portal:generate
+
+      # The Portal Artifacts test skips itself without a key, which would
+      # read as a pass, so the key is checked first.
+      - name: Functional — ${{ matrix.build }}
+        shell: bash
+        env:
+          PORTAL_PREBUILT: "1"
+          APIMATIC_AUTH_KEY: ${{ matrix.build == 'apimatic' && secrets.APIMATIC_AUTH_KEY_PROD || '' }}
+        run: |
+          if [ "$PORTAL" = "apimatic" ] && [ -z "$APIMATIC_AUTH_KEY" ]; then
+            echo "::error::APIMATIC_AUTH_KEY_PROD is not set. The Portal Artifacts test calls api.apimatic.io with it."
+            echo "::error::Add it with: gh secret set APIMATIC_AUTH_KEY_PROD --repo apimatic/v4-test-automation"
+            exit 1
+          fi
+          pnpm test:functional
+
+      - name: Upload Playwright report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report-functional-${{ matrix.build }}-${{ env.APIMATIC_ENV }}
+          path: playwright-report/
+          retention-days: 30
+
+      - name: Upload failure output
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results-functional-${{ matrix.build }}-${{ env.APIMATIC_ENV }}
+          path: test-results/
+          retention-days: 30
+          if-no-files-found: ignore
+
+  # ---- stage 3, analytics -----------------------------------------------
+  # portal.analytics and portal.scripts (tests/functional/analytics/). Each
+  # describe generates and serves its own copy of petstore, so this needs no
+  # generate step. Skips itself on a CLI older than 2.3.0.
+  analytics:
+    name: Functional — analytics
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+        with:
+          cli-version: ${{ inputs.cli_version || env.APIMATIC_CLI_VERSION }}
+          environment: ${{ env.APIMATIC_ENV }}
+          auth-key: ${{ (inputs.environment || 'dev') == 'prod' && secrets.APIMATIC_AUTH_KEY_PROD || secrets.APIMATIC_AUTH_KEY_DEV }}
+          dev-base-url: ${{ secrets.DEV_APIMATIC_BASE_URL }}
+
+      - name: Functional — analytics
+        run: pnpm test:analytics
+
+      - name: Upload Playwright report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report-analytics-${{ env.APIMATIC_ENV }}
+          path: playwright-report/
+          retention-days: 30
+
+      - name: Upload failure output
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results-analytics-${{ env.APIMATIC_ENV }}
+          path: test-results/
           retention-days: 30
           if-no-files-found: ignore
