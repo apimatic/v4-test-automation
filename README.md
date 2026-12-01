@@ -332,7 +332,9 @@ each other, so they split across workers or shards as they are.
 
 The suites don't depend on `PORTAL`, so they run in whichever functional step
 CI already has. They skip on a CLI older than 2.3.0, which refuses the build —
-so they don't run in CI until `APIMATIC_CLI_VERSION` is bumped.
+so on push and PR they skip until `APIMATIC_CLI_VERSION` is bumped. They do
+run on a manual run with `cli_version` set to 2.3.0 or later, and in the
+unreleased-CLI workflow, whose source-built CLI counts as newest.
 
 No real tracking traffic leaves a run: `AnalyticsProbe.attach(page)`
 (`pages/AnalyticsProbe.ts`) answers GA4's `/g/collect` and Mixpanel locally and

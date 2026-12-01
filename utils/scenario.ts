@@ -240,8 +240,14 @@ export function cliVersion(): string {
  * True when the installed CLI is `minimum` or newer, for suites that cover a
  * feature older CLIs refuse. A prerelease of `minimum` (2.3.0-beta.2) counts
  * as older, which is how semver orders them.
+ *
+ * A CLI built from source reports `0.0.0-semantically-released` — the
+ * placeholder semantic-release replaces at publish time. That's the unreleased
+ * CLI the portal-tests-cli-dev workflow installs, newer than any release, so
+ * it counts as new enough for everything.
  */
 export function cliAtLeast(minimum: string): boolean {
+  if (isSourceBuild(cliVersion())) return true;
   const parse = (v: string) => {
     const [core, pre] = v.split("-", 2);
     return { parts: core.split(".").map(Number), pre };
@@ -255,6 +261,11 @@ export function cliAtLeast(minimum: string): boolean {
   }
   // Same x.y.z: a prerelease is older than the release.
   return !have.pre || Boolean(want.pre);
+}
+
+/** True for the version a CLI built from source reports, before semantic-release sets one. */
+export function isSourceBuild(version: string): boolean {
+  return version.startsWith("0.0.0-semantically-released");
 }
 
 function slug(name: string): string {
