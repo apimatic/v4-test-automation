@@ -65,7 +65,7 @@ pnpm test                # all three projects
 pnpm test:artifacts      # stage 1 — generates its own portals, no server
 pnpm test:visual         # stage 2
 PORTAL=auth pnpm test:functional   # stage 3 — also starts the API Tester
-pnpm test:functional tests/functional/analytics   # analytics + custom scripts (CLI 2.3.0+)
+pnpm test:analytics      # analytics + custom scripts (CLI 2.3.0+); any PORTAL
 
 # Portal Artifacts API — needs APIMATIC_AUTH_KEY, skipped without it
 pnpm test:sdk-docs              # petstore SDK docs vs baselines
@@ -330,8 +330,10 @@ does. A case changes more by passing its own changes through
 sub-path variants do. That's 8 generations per run; the files don't depend on
 each other, so they split across workers or shards as they are.
 
-The suites don't depend on `PORTAL`, so they run in whichever functional step
-CI already has. They skip on a CLI older than 2.3.0, which refuses the build —
+The suites don't depend on `PORTAL`, so they're tagged `@analytics` and run on
+their own: `pnpm test:analytics`, and the "Functional — analytics" step in CI.
+`pnpm test:functional`, which CI runs once per build, leaves them out — otherwise
+they'd run once per build. They skip on a CLI older than 2.3.0, which refuses the build —
 so on push and PR they skip until `APIMATIC_CLI_VERSION` is bumped. They do
 run on a manual run with `cli_version` set to 2.3.0 or later, and in the
 unreleased-CLI workflow, whose source-built CLI counts as newest.

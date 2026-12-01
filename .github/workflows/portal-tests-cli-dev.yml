@@ -266,6 +266,16 @@ jobs:
           fi
           pnpm test:functional
 
+      # ---- stage 3, analytics ----------------------------------------------
+      # portal.analytics and portal.scripts (tests/functional/analytics/). Each
+      # describe generates and serves its own copy of petstore, so this needs no
+      # generate step, and runs once here rather than in every functional step
+      # (`test:functional` leaves @analytics out). A source-built CLI counts as
+      # new enough, so these always run in this workflow.
+      - name: Functional — analytics
+        if: ${{ !cancelled() }}
+        run: pnpm test:analytics
+
       - name: Upload Playwright report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
