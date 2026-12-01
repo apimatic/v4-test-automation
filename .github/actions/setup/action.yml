@@ -2,14 +2,25 @@ name: Set up a test job
 description: >-
   Node, pnpm, the test dependencies, Chromium, and the APIMatic CLI with
   http-server, logged in for the run's environment. Every job in
-  portal-tests.yml starts with this, so they all set up the same way.
+  portal-tests.yml and portal-tests-cli-dev.yml starts with this, so they all
+  set up the same way.
+
+  Pass exactly one of cli-version (a published CLI) or cli-cache-key (a CLI
+  a build-cli job already built and cached in this run).
 
 inputs:
   cli-version:
     description: >-
       The @apimatic/cli version to install: an exact version, a range (2) or a
       dist-tag (beta). Resolved to an exact version on every run.
-    required: true
+    required: false
+    default: ""
+  cli-cache-key:
+    description: >-
+      The cache key a build-cli job saved its installed CLI under. The job
+      fails if it isn't there, rather than test some other build.
+    required: false
+    default: ""
   environment:
     description: dev or prod — which APIMatic account and API the CLI uses.
     required: true
@@ -55,16 +66,36 @@ runs:
       run: pnpm exec playwright install chromium
 
     # ---- the CLI ----------------------------------------------------------
-    # The install takes ~3.5 min, so it's cached — keyed on the EXACT version,
-    # resolved from npm on every run. A range or dist-tag ("2", "beta") that
-    # now points at a newer release gets a new key and a fresh install, so the
-    # cache never serves an old CLI in place of the latest one. Only a repeat
-    # of the same version restores instead of installing.
-    - name: Resolve the CLI version
+    # Installed under its own prefix, so a cache entry holds the CLI and
+    # http-server and nothing else.
+    #
+    # A published CLI (cli-version): the install takes ~3.5 min, so it's cached
+    # keyed on the EXACT version, resolved from npm on every run. A range or
+    # dist-tag ("2", "beta") that now points at a newer release gets a new key
+    # and a fresh install, so the cache never serves an old CLI in place of the
+    # latest one. Only a repeat of the same version restores.
+    #
+    # A source build (cli-cache-key): a build-cli job built, installed and
+    # cached it earlier in this run; this only restores it.
+    - name: Choose the CLI
       id: cli
       shell: bash
       run: |
+        echo "${{ runner.temp }}\apimatic-cli" >> "$GITHUB_PATH"
+        if [ -n "${{ inputs.cli-cache-key }}" ] && [ -n "${{ inputs.cli-version }}" ]; then
+          echo "::error::Pass cli-version or cli-cache-key, not both"
+          exit 1
+        fi
+        if [ -n "${{ inputs.cli-cache-key }}" ]; then
+          echo "using the CLI built earlier in this run: ${{ inputs.cli-cache-key }}"
+          echo "key=${{ inputs.cli-cache-key }}" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
         spec="${{ inputs.cli-version }}"
+        if [ -z "$spec" ]; then
+          echo "::error::Pass cli-version or cli-cache-key"
+          exit 1
+        fi
         # A range can match several versions; npm lists them oldest first.
         # No match prints an error object instead, which resolves to "".
         resolved=$(npm view "@apimatic/cli@${spec}" version --json 2>/dev/null \
@@ -75,8 +106,7 @@ runs:
         fi
         echo "@apimatic/cli@${spec} resolves to ${resolved}"
         echo "version=${resolved}" >> "$GITHUB_OUTPUT"
-        # Its own prefix, so the cache holds the CLI and http-server and nothing else.
-        echo "${{ runner.temp }}\apimatic-cli" >> "$GITHUB_PATH"
+        echo "key=apimatic-cli-${{ runner.os }}-${resolved}" >> "$GITHUB_OUTPUT"
 
     # Restore and save are separate steps on purpose: actions/cache saves only
     # at the end of a job that succeeded, so a run with a failing test would
@@ -89,33 +119,38 @@ runs:
       uses: actions/cache/restore@v4
       with:
         path: ${{ runner.temp }}\apimatic-cli
-        key: apimatic-cli-${{ runner.os }}-${{ steps.cli.outputs.version }}
+        key: ${{ steps.cli.outputs.key }}
+        # A source build must be the one build-cli made, never a reinstall.
+        fail-on-cache-miss: ${{ inputs.cli-cache-key != '' }}
 
     - name: Install the CLI and http-server
-      if: steps.cli-cache.outputs.cache-hit != 'true'
+      if: inputs.cli-cache-key == '' && steps.cli-cache.outputs.cache-hit != 'true'
       shell: bash
       run: |
         npm install -g --prefix "${{ runner.temp }}\apimatic-cli" \
           "@apimatic/cli@${{ steps.cli.outputs.version }}" http-server
 
     - name: Cache the CLI
-      if: steps.cli-cache.outputs.cache-hit != 'true'
+      if: inputs.cli-cache-key == '' && steps.cli-cache.outputs.cache-hit != 'true'
       uses: actions/cache/save@v4
       with:
         path: ${{ runner.temp }}\apimatic-cli
-        key: apimatic-cli-${{ runner.os }}-${{ steps.cli.outputs.version }}
+        key: ${{ steps.cli.outputs.key }}
 
-    # Guards the cache: what's on PATH must be the version just resolved.
+    # Guards the cache: a published CLI on PATH must be the version resolved.
     - name: Check the CLI version
       shell: bash
       run: |
         reported=$(apimatic --version)
         echo "$reported"
         http-server --version
-        case "$reported" in
-          "@apimatic/cli/${{ steps.cli.outputs.version }} "*) ;;
-          *) echo "::error::Expected @apimatic/cli ${{ steps.cli.outputs.version }}, got: ${reported}"; exit 1 ;;
-        esac
+        expected="${{ steps.cli.outputs.version }}"
+        if [ -n "$expected" ]; then
+          case "$reported" in
+            "@apimatic/cli/${expected} "*) ;;
+            *) echo "::error::Expected @apimatic/cli ${expected}, got: ${reported}"; exit 1 ;;
+          esac
+        fi
 
     # Generation is subscription-gated, so a fresh runner has no credentials.
     # Checked before login so the failure names the missing secret rather than

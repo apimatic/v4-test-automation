@@ -12,7 +12,9 @@ baseline at once, on a push that changed nothing in this repo.
 ## Decision
 
 The workflow installs a fixed version, `APIMATIC_CLI_VERSION` in
-`.github/workflows/portal-tests.yml`. Moving it is a deliberate change: try
+`.github/workflows/portal-tests.yml`. (Since 2026-12-01 it is the
+`cli-version` default in that file's call to `portal-stages.yml`; see
+[0010](0010-parallel-ci-jobs.md).) Moving it is a deliberate change: try
 the new version first through the `cli_version` input on a manual run, then
 bump the pin and re-baseline in one commit, so the diff shows why pixels
 moved.
