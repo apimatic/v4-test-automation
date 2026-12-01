@@ -265,15 +265,27 @@ docs/adr/                  decision records — why the repo is built this way
 
 ## CI
 
-`.github/workflows/portal-tests.yml` runs the same pipeline on
-**windows-latest** (the baselines were captured there), each stage its own step:
+`.github/workflows/portal-tests.yml` runs the pipeline on **windows-latest**
+(the baselines were captured there) as parallel jobs, so a failing stage goes
+red, with its own report, as soon as it finishes:
 
-```
-install + authenticate the CLI  ->  artifacts  ->  generate  ->  visual  ->  visual nav.json  ->  generate auth  ->  functional
-```
+| Job | Runs |
+|---|---|
+| Artifacts | `pnpm test:artifacts` |
+| Visual | generate, `pnpm test:visual`, then the nav.json layouts (`pnpm test:nav:visual`, reported to `playwright-report/visual-nav`) |
+| Functional — auth / petstore / apimatic | one job per build: generate it, `pnpm test:functional` |
+| Functional — analytics | `pnpm test:analytics` |
 
-The nav.json layouts have their own step, which generates its own portals and
-reports to `playwright-report/visual-nav`.
+Every job starts with `.github/actions/setup`: Node, pnpm, Chromium, and the
+CLI with http-server, logged in for the run's environment. The CLI is cached
+by its exact version, resolved from npm on every run, so a newer release
+behind a range or tag (`2`, `beta`) is always installed fresh and only a
+repeat of the same version is restored. Each job uploads its own
+`playwright-report-<job>-…` and, on failure, `test-results-<job>-…`.
+[ADR 0010](docs/adr/0010-parallel-ci-jobs.md) has the reasoning.
+
+`portal-tests-cli-dev.yml`, which builds the CLI from source, still runs the
+stages one after another in a single job.
 
 ### Environments
 

@@ -33,6 +33,7 @@ purpose.
 | [0007](0007-no-retries.md) | No retries, in any project or environment | Accepted | 2026-09-10 |
 | [0008](0008-pinned-cli-in-ci.md) | CI pins the APIMatic CLI version | Accepted | 2026-09-30 |
 | [0009](0009-known-defects-test-fail.md) | Known defects were marked `test.fail()` | No longer in use | 2026-09-30 |
+| [0010](0010-parallel-ci-jobs.md) | CI runs each stage as its own parallel job, with the CLI cached by exact version | Accepted | 2026-12-01 |
 
 Records 0006–0009 were written after the fact, from commit messages and code
 comments; their date is when the decision was made.
