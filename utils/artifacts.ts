@@ -27,9 +27,13 @@ export type DeclaredLanguage = {
   branch?: string;
 };
 
+/** A `portal.scripts` entry's category. Only the last two are dropped by `--no-analytics`. */
+export type ScriptCategory = "necessary" | "functional" | "analytics" | "marketing";
+
 export type ApimaticConfig = {
   portal?: {
-    site?: { name?: string; description?: string };
+    /** `url` with a path, e.g. https://example.com/docs, serves the portal under that path. */
+    site?: { name?: string; description?: string; url?: string };
     brand?: {
       /** One path for both colour modes, or a light/dark pair. */
       logo?: string | { light?: string; dark?: string };
@@ -39,6 +43,18 @@ export type ApimaticConfig = {
     };
     navigation?: { links?: Array<{ label: string; url: string }> };
     ai?: { pageActions?: boolean };
+    /** Google tags the portal loads itself. Left out by `--no-analytics`. */
+    analytics?: {
+      googleAnalytics?: { measurementId?: string };
+      googleTagManager?: { containerId?: string };
+      googleConsentMode?: { default?: string };
+    };
+    /**
+     * Scripts injected into every page, in this order. `src` is a file under
+     * `static/` or an https URL. `--no-analytics` drops the `analytics` and
+     * `marketing` ones.
+     */
+    scripts?: Array<{ src: string; category: ScriptCategory }>;
     /** Where the context plugin is hosted. When set, no plugin.zip is bundled. */
     pluginUrl?: string;
   };

@@ -67,6 +67,12 @@ export class DocsPage extends BasePage {
    * them out of the accessibility tree — hence a CSS locator, not getByRole.
    */
   readonly logos: Locator;
+  /**
+   * The article's code blocks, in page order. Each is a `<figure>` with its
+   * own copy button; a titled one (an SDK snippet, an install command) also
+   * has a `<figcaption>` — find those with `titledCodeBlock()`.
+   */
+  readonly codeBlocks: Locator;
 
   constructor(page: Page) {
     super(page);
@@ -76,7 +82,9 @@ export class DocsPage extends BasePage {
     this.toc = page.locator("#nd-toc-placeholder");
     this.themeToggle = page.locator("[data-theme-toggle]").first();
     this.searchButton = this.subnav.getByRole("button", { name: /Search/ }).first();
-    this.searchDialog = page.getByRole("dialog");
+    // Filtered by its input: other dialogs can be on the page too — a
+    // consent banner a listed script adds, say.
+    this.searchDialog = page.getByRole("dialog").filter({ has: page.getByPlaceholder("Search") });
     this.searchInput = this.searchDialog.getByPlaceholder("Search");
     this.searchList = page.locator("#fd-search-list");
     this.copyMarkdownButton = page.getByRole("button", { name: /Copy Markdown/i }).first();
@@ -86,6 +94,25 @@ export class DocsPage extends BasePage {
     this.tabLinks = this.headerTabs.locator("a");
     this.sidebarEntries = this.sidebar.locator("a, button").filter({ visible: true });
     this.logos = this.subnav.locator('a[href="/"] img');
+    this.codeBlocks = this.pageContent.locator("figure");
+  }
+
+  /** A code block by its caption: "Terminal", "C#", "cURL". */
+  titledCodeBlock(title: string, within: Locator = this.pageContent): Locator {
+    return within
+      .locator("figure")
+      .filter({ has: this.page.locator("figcaption", { hasText: new RegExp(`^${escapeRegex(title)}$`) }) });
+  }
+
+  /**
+   * Click a code block's copy button.
+   *
+   * Matched by role alone, not by name: after a click the button reads
+   * "Copied" for about 1.5s, so a name-based locator would stop matching it —
+   * and `nth(i)` across the page would shift onto the next block.
+   */
+  async copyCodeBlock(block: Locator): Promise<void> {
+    await block.getByRole("button").click();
   }
 
   /**
@@ -239,6 +266,30 @@ export class DocsPage extends BasePage {
     await this.waitUntilReady();
   }
 
+  /**
+   * Search and open the highlighted result with the keyboard (ArrowDown,
+   * Enter), the way a reader picks one. Waits for the page to change.
+   */
+  async searchAndPickWithKeyboard(query: string): Promise<void> {
+    await this.searchFor(query);
+    const from = this.page.url();
+    await this.page.keyboard.press("ArrowDown");
+    await this.page.keyboard.press("Enter");
+    await expect.poll(() => this.page.url(), { timeout: 30_000 }).not.toBe(from);
+    await this.waitUntilReady();
+  }
+
+  /** Type into the open search box without waiting for results (there may be none). */
+  async typeSearch(query: string): Promise<void> {
+    await this.searchInput.fill(query);
+  }
+
+  /** Close the search overlay with Escape and wait for it to go. */
+  async closeSearch(): Promise<void> {
+    await this.page.keyboard.press("Escape");
+    await this.searchDialog.waitFor({ state: "hidden", timeout: 30_000 });
+  }
+
   /** The tab bar's labels, left to right. Empty when there's no tab bar. */
   async tabLabels(): Promise<string[]> {
     return (await this.tabLinks.allInnerTexts()).map((t) => t.trim());
@@ -249,10 +300,22 @@ export class DocsPage extends BasePage {
     return (await this.sidebarEntries.allInnerTexts()).map((t) => t.trim());
   }
 
+  /** Click a tab in the header tab bar — an in-portal navigation, not a page load. */
+  async openTab(label: string): Promise<void> {
+    const from = this.page.url();
+    await this.tabLinks.filter({ hasText: label }).first().click();
+    await expect.poll(() => this.page.url(), { timeout: 30_000 }).not.toBe(from);
+    await this.waitUntilReady();
+  }
+
   /** True when the portal chrome rendered — cheap smoke check. */
   async isPortalChromeDisplayed(): Promise<boolean> {
     await this.subnav.waitFor({ state: "visible", timeout: 30_000 });
     await this.pageContent.waitFor({ state: "visible", timeout: 30_000 });
     return true;
   }
+}
+
+function escapeRegex(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
