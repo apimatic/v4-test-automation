@@ -138,6 +138,12 @@ every test inside it — so group related checks under one scenario. Temp folder
 are deleted afterwards; set `KEEP_SCENARIOS=1` to keep them for a look. A
 scenario whose generation fails reports the tail of the CLI's output.
 
+A generation still running after 60s is stopped and fails the same way: our
+builds take about 30s, so past a minute it's stuck, and the CLI's last line
+says where ("Generating artifacts" is APIMatic's server, "Building the portal"
+the local build). Set `SCENARIO_TIMEOUT` (seconds) to allow longer. Each
+scenario's generation time is on the report as a `generation` annotation.
+
 Because the suite generates for itself, a run of only `--project=artifacts`
 doesn't start the web server.
 

@@ -67,7 +67,19 @@ export async function generateScenario(
   const root = copyBuild(name, changes, options);
 
   try {
-    const { command, code, output } = await runGenerate(root, flags);
+    const limit = generationLimitMs();
+    const { command, code, output, seconds, timedOut } = await runGenerate(root, flags, limit);
+    recordGenerationTime(name, seconds);
+    if (timedOut) {
+      const log = await keepBuildLog(root, name);
+      throw new Error(
+        `${command} was still running after ${limit / 1000}s, so it was stopped. ` +
+          `A build normally takes about 30s. Its last line says which stage it was stuck in ` +
+          `("Generating artifacts" is APIMatic's server, "Building the portal" is the local build):\n` +
+          tail(output, 30) +
+          (log ? `\nThe CLI's build log so far is kept at ${log}` : ""),
+      );
+    }
     if (code !== 0) {
       const log = await keepBuildLog(root, name);
       throw new Error(
@@ -187,23 +199,88 @@ export function applyChanges(src: string, changes: ScenarioChanges): void {
 function runGenerate(
   input: string,
   flags: string[],
-): Promise<{ command: string; code: number | null; output: string }> {
+  limitMs: number,
+): Promise<{ command: string; code: number | null; output: string; seconds: number; timedOut: boolean }> {
   const command = [`apimatic portal generate --input "${input}" --force`, ...flags].join(" ");
+  const started = Date.now();
   return new Promise((resolve, reject) => {
-    const child = spawn(command, { shell: true });
+    // Its own process group off Windows, so stopping it stops the CLI too,
+    // not just the shell that started it.
+    const child = spawn(command, { shell: true, detached: process.platform !== "win32" });
     let output = "";
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      stopProcessTree(child.pid);
+    }, limitMs);
     child.stdout.on("data", (chunk) => (output += chunk));
     child.stderr.on("data", (chunk) => (output += chunk));
-    child.on("error", reject);
-    child.on("exit", (code) => resolve({ command, code, output }));
+    child.on("error", (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    child.on("exit", (code) => {
+      clearTimeout(timer);
+      const seconds = Math.round((Date.now() - started) / 1000);
+      resolve({ command, code, output, seconds, timedOut });
+    });
   });
 }
 
-/** CLI output with colour codes stripped, each line trimmed, blank lines dropped. */
+/**
+ * How long a generation may run before it's stopped: 60s by default. Our
+ * builds take about 30s, so anything past a minute is stuck, not slow — and
+ * failing then, with the CLI's output, says where it got stuck, which the
+ * 5-minute hook timeout never did. Set SCENARIO_TIMEOUT (in seconds) to allow
+ * longer, e.g. on a slow machine.
+ */
+function generationLimitMs(): number {
+  const seconds = Number(process.env.SCENARIO_TIMEOUT);
+  return (Number.isFinite(seconds) && seconds > 0 ? seconds : 60) * 1000;
+}
+
+/**
+ * Stops the shell and the CLI under it. On Windows, killing the shell alone
+ * leaves the CLI running, so taskkill takes the whole tree.
+ */
+function stopProcessTree(pid: number | undefined): void {
+  if (pid === undefined) return;
+  try {
+    if (process.platform === "win32") {
+      spawnSync("taskkill", ["/pid", String(pid), "/T", "/F"]);
+    } else {
+      process.kill(-pid, "SIGKILL");
+    }
+  } catch {
+    // Already gone.
+  }
+}
+
+/**
+ * Notes how long the generation took on the test's report, so a run shows how
+ * close builds come to the limit.
+ */
+function recordGenerationTime(name: string, seconds: number): void {
+  try {
+    test.info().annotations.push({ type: "generation", description: `${name}: ${seconds}s` });
+  } catch {
+    // Not inside a test or hook.
+  }
+}
+
+/**
+ * CLI output with colour codes stripped, each line trimmed, blank lines
+ * dropped. The spinner redraws its line in place (cursor back to column 1,
+ * then the next frame), so each line keeps only its last frame — what a
+ * terminal would show, e.g. "⠋  Building the portal [48s]".
+ */
 function cleanOutput(output: string): string {
   return output
-    .replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "")
     .split(/\r?\n/)
+    .map((line) => line.split(/\x1b\[999D|\r/).pop() ?? "")
+    .join("\n")
+    .replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "")
+    .split("\n")
     .map((l) => l.trim())
     .filter(Boolean)
     .join("\n");
