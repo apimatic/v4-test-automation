@@ -138,6 +138,18 @@ every test inside it — so group related checks under one scenario. Temp folder
 are deleted afterwards; set `KEEP_SCENARIOS=1` to keep them for a look. A
 scenario whose generation fails reports the tail of the CLI's output.
 
+A generation still running after 60s is stopped and fails the same way: our
+builds take about 30s, so past a minute it's stuck, and the CLI's last line
+says where ("Generating artifacts" is APIMatic's server, "Building the portal"
+the local build). Set `SCENARIO_TIMEOUT` (seconds) to allow longer. Each
+scenario's generation time is on the report as a `generation` annotation.
+
+A generation that hangs, or hits the CLI's known prerender crash (`ECONNRESET`,
+apimatic-io#2276), is retried once. The `pnpm portal:generate` step does the
+same. Each retry shows as a warning on the CI run's summary page and the first
+attempt's build log is kept. Tests themselves never retry. See
+[ADR 0011](docs/adr/0011-retry-flaky-generation-once.md).
+
 Because the suite generates for itself, a run of only `--project=artifacts`
 doesn't start the web server.
 
@@ -282,10 +294,21 @@ by its exact version, resolved from npm on every run, so a newer release
 behind a range or tag (`2`, `beta`) is always installed fresh and only a
 repeat of the same version is restored. Each job uploads its own
 `playwright-report-<job>-…` and, on failure, `test-results-<job>-…`.
+
+When a portal build fails, the CLI writes its full log to
+`portal/apimatic-debug/build.log`, which names the real cause where the
+console shows only the last lines. A failed scenario's log is copied into
+`test-results/` and attached to its test in the report (`generateScenario()`
+would otherwise delete it with the temp folder), and a generate step's log is
+uploaded with the job's failure output.
+
 [ADR 0010](docs/adr/0010-parallel-ci-jobs.md) has the reasoning.
 
-`portal-tests-cli-dev.yml`, which builds the CLI from source, still runs the
-stages one after another in a single job.
+The jobs live in one reusable workflow, `portal-stages.yml`, which both
+entry points call: `portal-tests.yml` passes a published CLI version, and
+`portal-tests-cli-dev.yml` first builds the CLI from source in a "Build the
+CLI" job, caches the installed build under its commit, and passes that cache
+key — every stage restores exactly that build, and fails if it's missing.
 
 ### Environments
 
@@ -314,7 +337,8 @@ The key is checked before login, so a missing one fails with a message naming
 the exact secret rather than an opaque CLI error several steps later. Reports and
 failure output are named per environment, so a dev and a prod run don't collide.
 
-The CLI version is pinned in the workflow (`APIMATIC_CLI_VERSION`) so a new
+The CLI version is pinned in `portal-tests.yml` (the `cli-version` it passes
+when `cli_version` is left blank) so a new
 release can't silently change the generated output and move every baseline. The
 `workflow_dispatch` inputs let you try another CLI version, or another build,
 without committing to either.
@@ -346,7 +370,7 @@ The suites don't depend on `PORTAL`, so they're tagged `@analytics` and run on
 their own: `pnpm test:analytics`, and the "Functional — analytics" step in CI.
 `pnpm test:functional`, which CI runs once per build, leaves them out — otherwise
 they'd run once per build. They skip on a CLI older than 2.3.0, which refuses the build —
-so on push and PR they skip until `APIMATIC_CLI_VERSION` is bumped. They do
+so on push and PR they skip until the pinned CLI version is bumped. They do
 run on a manual run with `cli_version` set to 2.3.0 or later, and in the
 unreleased-CLI workflow, whose source-built CLI counts as newest.
 

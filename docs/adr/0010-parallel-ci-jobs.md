@@ -25,8 +25,8 @@ the nav.json layouts); Functional as a matrix over the auth, petstore and
 apimatic builds; Functional — analytics. Each uploads its own report and
 failure output.
 
-Every job starts with one composite action, `.github/actions/setup`. It
-resolves `cli_version` to an exact version with `npm view` on every run, and
+Every job starts with one composite action, `.github/actions/setup`. For a
+published CLI it resolves `cli_version` to an exact version with `npm view` on every run, and
 caches the installed CLI and http-server under that exact version. A new
 release behind a range or tag gets a new key and a fresh install; only a
 repeat of the same version is restored. A check after install fails the job
@@ -52,8 +52,13 @@ that succeeded.
   stage's result shows as soon as it finishes, with its report downloadable.
 - More runner minutes: setup (~1–2 minutes with caches) is paid per job.
 - The first run on a new CLI version installs it in every job at once.
-- `portal-tests-cli-dev.yml` still runs as one job: its CLI is built from
-  source, so a version-keyed cache doesn't apply. Split it the same way if its
-  runtime becomes a problem, building the CLI once and passing the tarball on.
+- The stage jobs live in one reusable workflow, `portal-stages.yml`, so the
+  published-CLI and unreleased-CLI workflows can't drift apart.
+- For a CLI built from source (`portal-tests-cli-dev.yml`, and the CLI repo's
+  own `portal_tests.yml`), a version key doesn't apply. A "Build the CLI" job
+  builds, packs and installs it once, and caches the installed build under its
+  commit; the stage jobs need it, restore exactly that build, and fail if it's
+  missing. That puts the build (~3 min) before the stages, but the install
+  happens once instead of once per job.
 - **Revisit** when a single job passes ~10 minutes: shard that stage
   (`--shard`) rather than growing the job.

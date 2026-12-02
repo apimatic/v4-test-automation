@@ -43,6 +43,7 @@ test-builds/<name>/portal/ → generated output, gitignored, rebuilt every run
 fixtures/<feature>/        → files a scenario adds to a build's src/ (mirrors src/)
 utils/env.ts               → build dir, generated dir, port, baseURL
 utils/scenario.ts          → copy src/ to temp, apply changes, generate
+utils/generate-retry.ts    → which failed generations get their one retry
 utils/artifacts.ts         → declared-vs-produced helpers, zip manifest reading
 utils/visual.ts            → snapshot stability helpers
 utils/serve.ts             → serve a scenario's generated portal on SCENARIO_PORT

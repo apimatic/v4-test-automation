@@ -99,6 +99,9 @@ export default defineConfig({
   forbidOnly: !!process.env.CI,
 
   /**
+   * (Portal generation is setup, not a test: its one known flaky crash gets
+   * one retry in utils/generate-retry.ts — docs/adr/0011.)
+   *
    * No retries, anywhere. A test that only passes on a second attempt is
    * telling you it's unstable, and retrying hides the signal these suites
    * exist to surface.

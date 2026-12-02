@@ -20,8 +20,11 @@
  */
 
 import { spawn } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
 import process from "node:process";
 import dotenv from "dotenv";
+import { noteRetry, retryableFailure } from "../utils/generate-retry.ts";
 import {
   buildDir,
   generatedDir,
@@ -65,6 +68,30 @@ function run(cmd: string, args: string[], cwd?: string): Promise<void> {
   });
 }
 
+/**
+ * Runs a command with its output shown as usual and also captured, so a
+ * failure can be checked for the CLI's known flaky crash.
+ */
+function runTeed(cmd: string, args: string[]): Promise<{ code: number | null; output: string }> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(cmd, args, {
+      stdio: ["inherit", "pipe", "pipe"],
+      shell: process.platform === "win32",
+    });
+    let captured = "";
+    child.stdout.on("data", (chunk) => {
+      captured += chunk;
+      process.stdout.write(chunk);
+    });
+    child.stderr.on("data", (chunk) => {
+      captured += chunk;
+      process.stderr.write(chunk);
+    });
+    child.on("error", reject);
+    child.on("exit", (code) => resolve({ code, output: captured }));
+  });
+}
+
 console.log(`[serve-portal] portal    : ${portalName()} (${portal.label})`);
 console.log(`[serve-portal] build in  : ${input}`);
 console.log(`[serve-portal] output    : ${output}`);
@@ -77,7 +104,31 @@ if (skipGenerate) {
   // --force so a regenerate doesn't stop to ask about overwriting, which would
   // hang CI. The destination defaults to <input>/portal, which is what
   // generatedDir() resolves to — keep the two in step.
-  await run("apimatic", ["portal", "generate", "--input", input, "--force"]);
+  //
+  // One retry, and only for the CLI's known flaky failures (utils/generate-retry.ts).
+  // The failed attempt's build log is copied to test-results/ first, because
+  // the retry's --force replaces it.
+  const generate = ["portal", "generate", "--input", input, "--force"];
+  for (let attempt = 1; ; attempt++) {
+    const { code, output } = await runTeed("apimatic", generate);
+    if (code === 0) break;
+    const reason = retryableFailure(output, false);
+    if (!reason || attempt > 1) {
+      throw new Error(`apimatic ${generate.join(" ")} exited with code ${code}`);
+    }
+    keepFailedLog(attempt);
+    noteRetry(`the ${portalName()} build`, reason);
+  }
+}
+
+/** Copies the CLI's build log aside before a retry overwrites it. */
+function keepFailedLog(attempt: number): void {
+  const log = path.join(output, "apimatic-debug", "build.log");
+  if (!fs.existsSync(log)) return;
+  const kept = path.resolve("test-results", "generate", `${portalName()}-attempt-${attempt}-build.log`);
+  fs.mkdirSync(path.dirname(kept), { recursive: true });
+  fs.copyFileSync(log, kept);
+  console.log(`[serve-portal] kept the failed attempt's build log at ${kept}`);
 }
 
 if (generateOnly) {
