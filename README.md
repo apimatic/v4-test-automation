@@ -144,6 +144,12 @@ says where ("Generating artifacts" is APIMatic's server, "Building the portal"
 the local build). Set `SCENARIO_TIMEOUT` (seconds) to allow longer. Each
 scenario's generation time is on the report as a `generation` annotation.
 
+A generation that hangs, or hits the CLI's known prerender crash (`ECONNRESET`,
+apimatic-io#2276), is retried once. The `pnpm portal:generate` step does the
+same. Each retry shows as a warning on the CI run's summary page and the first
+attempt's build log is kept. Tests themselves never retry. See
+[ADR 0011](docs/adr/0011-retry-flaky-generation-once.md).
+
 Because the suite generates for itself, a run of only `--project=artifacts`
 doesn't start the web server.
 

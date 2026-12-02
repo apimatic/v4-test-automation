@@ -34,6 +34,7 @@ purpose.
 | [0008](0008-pinned-cli-in-ci.md) | CI pins the APIMatic CLI version | Accepted | 2026-09-30 |
 | [0009](0009-known-defects-test-fail.md) | Known defects were marked `test.fail()` | No longer in use | 2026-09-30 |
 | [0010](0010-parallel-ci-jobs.md) | CI runs each stage as its own parallel job, with the CLI cached by exact version | Accepted | 2026-12-01 |
+| [0011](0011-retry-flaky-generation-once.md) | A portal generation that hits the CLI's known flaky crash is retried once | Accepted | 2026-12-02 |
 
 Records 0006–0009 were written after the fact, from commit messages and code
 comments; their date is when the decision was made.

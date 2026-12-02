@@ -5,6 +5,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { test, type TestInfo } from "@playwright/test";
 import { buildDirOf, portalName } from "./env.ts";
 import { GeneratedPortal, type ApimaticConfig } from "./artifacts.ts";
+import { noteRetry, retryableFailure } from "./generate-retry.ts";
 
 /**
  * Generates a portal from a modified copy of the build, for the artifact suite.
@@ -68,27 +69,33 @@ export async function generateScenario(
 
   try {
     const limit = generationLimitMs();
-    const { command, code, output, seconds, timedOut } = await runGenerate(root, flags, limit);
-    recordGenerationTime(name, seconds);
-    if (timedOut) {
-      const log = await keepBuildLog(root, name);
+    // One retry, and only for the CLI's known flaky failures — see
+    // utils/generate-retry.ts. The first attempt's log is kept either way.
+    for (let attempt = 1; ; attempt++) {
+      const { command, code, output, seconds, timedOut } = await runGenerate(root, flags, limit);
+      recordGenerationTime(attempt === 1 ? name : `${name} (retry)`, seconds);
+      if (code === 0 && !timedOut) return new GeneratedPortal(root, cleanOutput(output));
+
+      const log = await keepBuildLog(root, name, attempt);
+      const reason = retryableFailure(output, timedOut);
+      if (reason && attempt === 1) {
+        noteRetry(`scenario "${name}"`, reason);
+        recordRetry(name, reason);
+        continue;
+      }
+      const tried = attempt > 1 ? ` (on its retry)` : "";
       throw new Error(
-        `${command} was still running after ${limit / 1000}s, so it was stopped. ` +
-          `A build normally takes about 30s. Its last line says which stage it was stuck in ` +
-          `("Generating artifacts" is APIMatic's server, "Building the portal" is the local build):\n` +
-          tail(output, 30) +
-          (log ? `\nThe CLI's build log so far is kept at ${log}` : ""),
+        timedOut
+          ? `${command} was still running after ${limit / 1000}s${tried}, so it was stopped. ` +
+              `A build normally takes about 30s. Its last line says which stage it was stuck in ` +
+              `("Generating artifacts" is APIMatic's server, "Building the portal" is the local build):\n` +
+              tail(output, 30) +
+              (log ? `\nThe CLI's build log so far is kept at ${log}` : "")
+          : `${command} exited with code ${code}${tried}. Last of its output:\n` +
+              tail(output, 30) +
+              (log ? `\nThe CLI's full build log is kept at ${log}` : ""),
       );
     }
-    if (code !== 0) {
-      const log = await keepBuildLog(root, name);
-      throw new Error(
-        `${command} exited with code ${code}. Last of its output:\n` +
-          tail(output, 30) +
-          (log ? `\nThe CLI's full build log is kept at ${log}` : ""),
-      );
-    }
-    return new GeneratedPortal(root, cleanOutput(output));
   } catch (error) {
     // The test never gets a portal to clean up, so do it here.
     removeRoot(root);
@@ -107,7 +114,11 @@ export async function generateScenario(
  * Outside a Playwright test there's no output folder, so the copy goes to the
  * OS temp folder instead.
  */
-async function keepBuildLog(root: string, name: string): Promise<string | undefined> {
+async function keepBuildLog(
+  root: string,
+  name: string,
+  attempt = 1,
+): Promise<string | undefined> {
   const log = path.join(root, "portal", "apimatic-debug", "build.log");
   if (!fs.existsSync(log)) return undefined;
 
@@ -117,11 +128,13 @@ async function keepBuildLog(root: string, name: string): Promise<string | undefi
   } catch {
     // Not inside a test or hook.
   }
-  const file = `build-${slug(name)}.log`;
+  const which = attempt === 1 ? "" : `-attempt-${attempt}`;
+  const file = `build-${slug(name)}${which}.log`;
   const kept = info ? info.outputPath(file) : path.join(os.tmpdir(), `${Date.now()}-${file}`);
   fs.mkdirSync(path.dirname(kept), { recursive: true });
   fs.copyFileSync(log, kept);
-  await info?.attach(`CLI build log — ${name}`, { path: kept, contentType: "text/plain" });
+  const label = `CLI build log — ${name}${attempt === 1 ? "" : ` (attempt ${attempt})`}`;
+  await info?.attach(label, { path: kept, contentType: "text/plain" });
   return kept;
 }
 
@@ -261,8 +274,17 @@ function stopProcessTree(pid: number | undefined): void {
  * close builds come to the limit.
  */
 function recordGenerationTime(name: string, seconds: number): void {
+  annotate("generation", `${name}: ${seconds}s`);
+}
+
+/** Notes a retried generation on the report, so a pass that needed one shows it. */
+function recordRetry(name: string, reason: string): void {
+  annotate("generation retried", `${name}: ${reason}`);
+}
+
+function annotate(type: string, description: string): void {
   try {
-    test.info().annotations.push({ type: "generation", description: `${name}: ${seconds}s` });
+    test.info().annotations.push({ type, description });
   } catch {
     // Not inside a test or hook.
   }
