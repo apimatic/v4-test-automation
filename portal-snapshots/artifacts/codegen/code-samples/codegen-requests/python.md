@@ -455,7 +455,8 @@ try:
             int_enum=IntEnum.VALUE_20,
             str_array=["AUTHORED-a", "AUTHORED-b"],
             str_map={
-                "k1": "AUTHORED-1", "k2": "AUTHORED-2"
+                "k1": "AUTHORED-1",
+                "k2": "AUTHORED-2",
             },
             nested=Nested(
                 req="AUTHORED-nested-req",

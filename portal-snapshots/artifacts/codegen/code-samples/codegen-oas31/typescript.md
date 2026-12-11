@@ -2,9 +2,7 @@
 
 ```typescript
 try {
-  await client.c6TypeArrayNullOk({
-    body: { value: "some example string" },
-  });
+  await client.c6TypeArrayNullOk({ body: { value: null } });
 } catch (err) {
   // TODO: Handle 'err' of type ApiError, where 'err.payload' is always the Undeclared arm
 }
