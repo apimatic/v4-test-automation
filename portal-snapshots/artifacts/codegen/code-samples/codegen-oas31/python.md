@@ -3,7 +3,7 @@
 ```python
 try:
     client.c6_type_array_null_ok(
-        C6TypeArrayNullOk(value="some example string")
+        C6TypeArrayNullOk(value=None)
     )
 except ApiError as e:
     ...  # TODO: Handle 'e.error' of type RawError

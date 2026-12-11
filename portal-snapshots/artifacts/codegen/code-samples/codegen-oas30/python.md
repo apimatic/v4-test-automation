@@ -35,9 +35,7 @@ except ApiError as e:
 
 ```python
 try:
-    client.c4_null_on_nullable(
-        C4NullOnNullable(value="some example string")
-    )
+    client.c4_null_on_nullable(C4NullOnNullable(value=None))
 except ApiError as e:
     ...  # TODO: Handle 'e.error' of type RawError
 ```

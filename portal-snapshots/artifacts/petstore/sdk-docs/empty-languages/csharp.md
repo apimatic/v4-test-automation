@@ -27,7 +27,7 @@ The project takes its build settings from the files around it, so reference it i
 
 ### Dependency Injection
 
-Register the client with `IServiceCollection` and resolve it from the container. The `HttpClient` is managed by `IHttpClientFactory`. Configure the client's behavior through `SwaggerPetstoreOpenApi30ClientOptions`.
+Register the client with `IServiceCollection` and resolve it from the container. `AddSwaggerPetstoreOpenApi30Client` registers it over its own named `IHttpClientFactory` client and returns that client's `IHttpClientBuilder`. Configure the client's behavior through `SwaggerPetstoreOpenApi30ClientOptions`.
 
 ```csharp
 services.AddSwaggerPetstoreOpenApi30Client(options =>
@@ -44,7 +44,7 @@ services.AddSwaggerPetstoreOpenApi30Client(options =>
 Create the client by passing an `HttpClient` you manage yourself. Configure the client's behavior through `SwaggerPetstoreOpenApi30ClientOptions`.
 
 ```csharp
-var httpClient = new HttpClient();
+var httpClient = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
 // TODO: configure more client options here
 var options = new SwaggerPetstoreOpenApi30ClientOptions
 {

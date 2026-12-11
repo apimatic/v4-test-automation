@@ -38,9 +38,7 @@ try {
 
 ```typescript
 try {
-  await client.c4NullOnNullable({
-    body: { value: "some example string" },
-  });
+  await client.c4NullOnNullable({ body: { value: null } });
 } catch (err) {
   // TODO: Handle 'err' of type ApiError, where 'err.payload' is always the Undeclared arm
 }

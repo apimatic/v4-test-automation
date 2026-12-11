@@ -6,10 +6,7 @@ try
     await client.C6TypeArrayNullOk(
         new C6TypeArrayNullOkRequest
         {
-            Body = new C6TypeArrayNullOk
-            {
-                Value = "some example string",
-            },
+            Body = new C6TypeArrayNullOk { Value = null },
         });
 }
 catch (ApiException<RawError> ex)

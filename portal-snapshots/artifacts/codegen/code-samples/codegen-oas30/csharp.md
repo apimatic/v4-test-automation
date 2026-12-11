@@ -62,10 +62,7 @@ try
     await client.C4NullOnNullable(
         new C4NullOnNullableRequest
         {
-            Body = new C4NullOnNullable
-            {
-                Value = "some example string",
-            },
+            Body = new C4NullOnNullable { Value = null },
         });
 }
 catch (ApiException<RawError> ex)
@@ -239,7 +236,7 @@ try
         {
             Body = new K1MapOfArraysBad
             {
-                Value = new Dictionary<string, object>(),
+                Value = new Dictionary<string, JsonElement>(),
             },
         });
 }
