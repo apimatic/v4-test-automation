@@ -30,6 +30,10 @@ import { authKey, generateArtifacts } from "../../../utils/portal-artifacts-api.
  * and check a changed sample against its operation's description in the spec
  * before committing.
  *
+ * Known by design, not a defect: a Java sample shows a map example as a
+ * singleton of its first entry (codegen-v2#992), where the other languages
+ * show every entry. So POST /types/with-example's java.md has strMap k1 only.
+ *
  * Needs APIMATIC_AUTH_KEY (in .env locally). Every run starts a real
  * generation per build on that key's account.
  */
@@ -78,7 +82,7 @@ test.describe("Codegen — code samples from the Portal Artifacts API @artifacts
 
       // One test per language, so a run reports every language that changed
       // rather than stopping at the first.
-      for (const language of ["typescript", "python", "csharp"]) {
+      for (const language of ["typescript", "python", "csharp", "java"]) {
         test(`${language} code samples match the baseline`, () => {
           test.skip(
             !declaredLanguages(config).some((l) => l.name === language),
