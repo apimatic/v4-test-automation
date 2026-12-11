@@ -20,7 +20,8 @@
   "languages": {
     "csharp": {},
     "typescript": {},
-    "python": {}
+    "python": {},
+    "java": {}
   },
   "plugin": {
     "pluginId": "my-api-plugin",
