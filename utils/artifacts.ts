@@ -30,6 +30,13 @@ export type DeclaredLanguage = {
 /** A `portal.scripts` entry's category. Only the last two are dropped by `--no-analytics`. */
 export type ScriptCategory = "necessary" | "functional" | "analytics" | "marketing";
 
+/** Google tags the portal loads itself. Left out by `--no-analytics`. */
+export type AnalyticsBlock = {
+  googleAnalytics?: { measurementId?: string };
+  googleTagManager?: { containerId?: string };
+  googleConsentMode?: { default?: string };
+};
+
 export type ApimaticConfig = {
   portal?: {
     /** `url` with a path, e.g. https://example.com/docs, serves the portal under that path. */
@@ -43,12 +50,10 @@ export type ApimaticConfig = {
     };
     navigation?: { links?: Array<{ label: string; url: string }> };
     ai?: { pageActions?: boolean };
-    /** Google tags the portal loads itself. Left out by `--no-analytics`. */
-    analytics?: {
-      googleAnalytics?: { measurementId?: string };
-      googleTagManager?: { containerId?: string };
-      googleConsentMode?: { default?: string };
-    };
+    /** Where CLIs before 2.8.0 take the analytics block. Newer ones refuse it here. */
+    analytics?: AnalyticsBlock;
+    /** What the portal collects about how it is read. CLI 2.8.0 and newer. */
+    insights?: { analytics?: AnalyticsBlock };
     /**
      * Scripts injected into every page, in this order. `src` is a file under
      * `static/` or an https URL. `--no-analytics` drops the `analytics` and

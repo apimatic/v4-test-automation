@@ -6,6 +6,7 @@ import {
   ANALYTICS_ROUTES as routes,
   analyticsPortal,
   analyticsScenario,
+  declaredAnalytics,
   declaredScripts,
   isLocalScript,
   servedScriptPath,
@@ -37,7 +38,7 @@ analyticsPortal("Analytics — script loading @analytics", analyticsScenario(), 
     await probe.waitForListedScripts();
 
     // In <head>: the Google tag first, then the listed scripts as declared.
-    const measurementId = portal().config().portal?.analytics?.googleAnalytics?.measurementId;
+    const measurementId = declaredAnalytics(portal().config())?.googleAnalytics?.measurementId;
     const tag = `https://www.googletagmanager.com/gtag/js?id=${measurementId}`;
     const head = (await probe.headScriptSources()).filter(
       (src) => src === tag || listedPaths().includes(src),

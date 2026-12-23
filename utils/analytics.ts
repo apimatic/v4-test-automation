@@ -3,17 +3,17 @@ import path from "node:path";
 import { test, type Request } from "@playwright/test";
 import { getPortal } from "../config/portals.ts";
 import { buildDirOf } from "./env.ts";
-import type { ApimaticConfig, GeneratedPortal, ScriptCategory } from "./artifacts.ts";
-import { generateScenario, type ScenarioChanges, type ScenarioOptions } from "./scenario.ts";
+import type { AnalyticsBlock, ApimaticConfig, GeneratedPortal, ScriptCategory } from "./artifacts.ts";
+import { cliAtLeast, generateScenario, type ScenarioChanges, type ScenarioOptions } from "./scenario.ts";
 import { serveGenerated, type ServedPortal } from "./serve.ts";
 
 /**
- * Helpers for the `portal.analytics` / `portal.scripts` suites
+ * Helpers for the `portal.insights.analytics` / `portal.scripts` suites
  * (tests/artifacts/analytics, tests/functional/analytics).
  *
  * There's no analytics build: every case is petstore plus `analyticsScenario()`,
  * which adds the fixture scripts and pages in fixtures/analytics/ and the
- * `portal.analytics` / `portal.scripts` blocks that list them.
+ * `portal.insights.analytics` / `portal.scripts` blocks that list them.
  */
 
 /** The build the suites copy. */
@@ -47,7 +47,7 @@ export const ANALYTICS_ROUTES = {
  *
  *   - the fixture files (fixtures/analytics/), and an "analytics" tab for
  *     their pages in content/nav.json
- *   - `portal.analytics`: a fake GA4 id (the tests answer GA's endpoint
+ *   - `portal.insights.analytics`: a fake GA4 id (the tests answer GA's endpoint
  *     themselves) and consent mode defaulting to denied
  *   - `portal.scripts`: the six fixtures, one or more per category
  *
@@ -59,12 +59,15 @@ export function analyticsScenario(changes: ScenarioChanges = {}): ScenarioChange
     remove: changes.remove,
     files: { ...fixtureFiles(), ...navWithAnalyticsTab(), ...changes.files },
     config: (config) => {
+      const analytics: AnalyticsBlock = {
+        googleAnalytics: { measurementId: "G-TEST000000" },
+        googleConsentMode: { default: "denied" },
+      };
       config.portal = {
         ...config.portal,
-        analytics: {
-          googleAnalytics: { measurementId: "G-TEST000000" },
-          googleConsentMode: { default: "denied" },
-        },
+        // CLI 2.8.0 moved portal.analytics to portal.insights.analytics. Each
+        // CLI refuses the other's key, so only one can be set.
+        ...(cliAtLeast("2.8.0-beta.1") ? { insights: { analytics } } : { analytics }),
         scripts: [
           { src: "static/js/consent-banner.js", category: "necessary" },
           { src: "static/js/qa-recorder.js", category: "functional" },
@@ -133,6 +136,11 @@ export function analyticsPortal(
 
     body(() => portal);
   });
+}
+
+/** The analytics block as declared, from whichever place the installed CLI takes it. */
+export function declaredAnalytics(config: ApimaticConfig): AnalyticsBlock | undefined {
+  return config.portal?.insights?.analytics ?? config.portal?.analytics;
 }
 
 export type DeclaredScript = { src: string; category: ScriptCategory };
