@@ -99,9 +99,11 @@ export class ApiReferencePage extends DocsPage {
     // Found"). The capital matters: the timing line beside it ("810 ms · 23 B")
     // also starts with three digits once a call takes 100ms or more.
     this.responseStatus = this.playground.getByText(/^[1-5]\d{2} [A-Z]/);
+    // The code block has no role from Fumadocs 16.20 on, and the panel's own
+    // text starts with the copy button's.
     this.responseBody = this.playground
       .getByRole("tabpanel", { name: "Body", exact: true })
-      .getByRole("region");
+      .locator("pre");
     this.authorizationSection = this.section("Authorization");
     this.authSchemeSelect = this.authorizationSection.getByRole("combobox");
     this.basicUsernameInput = this.authorizationSection.getByRole("textbox", {
