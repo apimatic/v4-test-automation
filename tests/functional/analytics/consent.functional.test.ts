@@ -1,7 +1,12 @@
 import { test, expect } from "@playwright/test";
 import { AnalyticsProbe } from "../../../pages/AnalyticsProbe.ts";
 import { DocsPage } from "../../../pages/DocsPage.ts";
-import { ANALYTICS_ROUTES as routes, analyticsPortal, analyticsScenario } from "../../../utils/analytics.ts";
+import {
+  ANALYTICS_ROUTES as routes,
+  analyticsPortal,
+  analyticsScenario,
+  declaredAnalytics,
+} from "../../../utils/analytics.ts";
 import { cliAtLeast } from "../../../utils/scenario.ts";
 import { scenarioBaseURL } from "../../../utils/serve.ts";
 
@@ -22,7 +27,7 @@ test.skip(!cliAtLeast("2.3.0"), "portal.scripts needs CLI 2.3.0 or newer");
 test.use({ baseURL: scenarioBaseURL() });
 
 analyticsPortal("Analytics — consent mode @analytics", analyticsScenario(), (portal) => {
-  const analytics = () => portal().config().portal?.analytics;
+  const analytics = () => declaredAnalytics(portal().config());
 
   test("CM-01, 5a: first visit — the default is queued first, hits are denied, no cookie", async ({
     page,
@@ -110,10 +115,10 @@ analyticsPortal("Analytics — consent mode @analytics", analyticsScenario(), (p
 
 analyticsPortal(
   "Analytics — without googleConsentMode @analytics",
-  analyticsScenario({ config: (c) => void delete c.portal!.analytics!.googleConsentMode }),
+  analyticsScenario({ config: (c) => void delete declaredAnalytics(c)!.googleConsentMode }),
   (portal) => {
     test("CM-05: no consent default is queued, and _ga is set straight away", async ({ page }) => {
-      expect(portal().config().portal?.analytics?.googleConsentMode, "scenario guard").toBeUndefined();
+      expect(declaredAnalytics(portal().config())?.googleConsentMode, "scenario guard").toBeUndefined();
 
       const probe = await AnalyticsProbe.attach(page);
       await new DocsPage(page).open(routes.home);
