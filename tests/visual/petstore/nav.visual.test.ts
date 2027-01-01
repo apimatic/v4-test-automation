@@ -37,7 +37,9 @@ import { elementSnapshotOptions } from "../../../utils/visual.ts";
  * "TT Status Codes" rather than "Welcome", and it has components/ and gfm/
  * folders the sheet never names. Those land wherever "..." puts them, so the
  * sidebar checks hold the entries nav.json names to an exact order and only
- * ask that the rest are there; the snapshot records the full layout.
+ * ask that the rest are there; the snapshot records the full layout. Two of
+ * its pages also draw a warning of their own from a newer CLI, which
+ * navWarnings() leaves out.
  *
  * Expected warnings are the sheet's, with the CLI's quoting: it puts names in
  * single quotes and calls the file 'content/nav.json', where the sheet writes
@@ -67,6 +69,27 @@ const SCAFFOLD: ScenarioChanges = {
 const TITLE_WARNING =
   "'content/nav.json' names the Home tab with 'title', but Home is the only tab and one tab " +
   "draws no tab bar, so the name shows nowhere. Name a tab in 'tabs', or remove the setting.";
+
+/**
+ * How the CLI's warnings about two of petstore's own pages start. They come
+ * whatever nav.json holds, so they are no part of what a row expects (README,
+ * "Known issues in the petstore build"). A CLI that shows the HTML written in
+ * a Markdown page prints them (apimatic-cli#534); an older one prints neither.
+ */
+const PAGE_WARNINGS = [
+  // content/index.md holds a <Mermaid /> component, which a .md page reads as
+  // an HTML tag that is never closed.
+  "'content/index.md'\nline 6: '<mermaid>' is not closed",
+  // content/components/mermaid.mdx uses a component the portal doesn't have.
+  "The build could not render '/components/mermaid',",
+];
+
+/** The warnings a scenario's generation printed, without those about petstore's own pages. */
+function navWarnings(portal: GeneratedPortal): string[] {
+  return cliWarnings(portal.cliOutput).filter(
+    (warning) => !PAGE_WARNINGS.some((start) => warning.startsWith(start)),
+  );
+}
 
 /**
  * One sheet row: generate the scenario and serve it for the tests inside.
@@ -148,7 +171,7 @@ test.describe("nav.json — layouts that build @visual @nav", () => {
     (portal) => {
       test("warns that the title shows nowhere, and nothing else", () => {
         // No "nothing is a tab" notice: [] says so on purpose.
-        expect(cliWarnings(portal().cliOutput)).toEqual([TITLE_WARNING]);
+        expect(navWarnings(portal())).toEqual([TITLE_WARNING]);
       });
 
       test("no tab bar; the sections are folders in Home", async ({ page }) => {
@@ -187,7 +210,7 @@ test.describe("nav.json — layouts that build @visual @nav", () => {
     },
     (portal) => {
       test("no navigation warnings", () => {
-        expect(cliWarnings(portal().cliOutput)).toEqual([]);
+        expect(navWarnings(portal())).toEqual([]);
       });
 
       test("tabs in the order listed; Overview holds only the home page", async ({ page }) => {
@@ -209,7 +232,7 @@ test.describe("nav.json — layouts that build @visual @nav", () => {
     { files: { ...SHEET_PAGES, ...nav(BASE_NAV) } },
     (portal) => {
       test("no navigation warnings", () => {
-        expect(cliWarnings(portal().cliOutput)).toEqual([]);
+        expect(navWarnings(portal())).toEqual([]);
       });
 
       test("tabs and Home's sidebar follow tabs and pages", async ({ page }) => {
@@ -427,7 +450,7 @@ test.describe("nav.json — layouts that build @visual @nav", () => {
     },
     (portal) => {
       test("no navigation warnings", () => {
-        expect(cliWarnings(portal().cliOutput)).toEqual([]);
+        expect(navWarnings(portal())).toEqual([]);
       });
 
       test('the unnamed nodes fill in where "..." sits', async ({ page }) => {
@@ -451,7 +474,7 @@ test.describe("nav.json — layouts that build @visual @nav", () => {
     { files: { ...SHEET_PAGES, ...nav({ ...BASE_NAV, pages: ["index", "authentication"] }) } },
     (portal) => {
       test("no warning", () => {
-        expect(cliWarnings(portal().cliOutput)).toEqual([]);
+        expect(navWarnings(portal())).toEqual([]);
       });
 
       test("unnamed nodes aren't hidden; they follow the named ones", async ({ page }) => {
@@ -500,7 +523,7 @@ test.describe("nav.json — layouts that build @visual @nav", () => {
     },
     (portal) => {
       test("the notice suggests only the sections pages doesn't place; title warns too", () => {
-        const warnings = cliWarnings(portal().cliOutput);
+        const warnings = navWarnings(portal());
         expect(warnings).toHaveLength(2);
         const notice = warnings.find((w) => w.includes("has no 'tabs'"));
         expect(notice, "the no-tabs notice").toBeDefined();
@@ -536,7 +559,7 @@ test.describe("nav.json — layouts that build @visual @nav", () => {
 
   scenario("TC-15a — Tab names differing only by case", { files: caseClash }, (portal) => {
     test("builds, with a warning naming both tabs", () => {
-      const warnings = cliWarnings(portal().cliOutput);
+      const warnings = navWarnings(portal());
       expect(warnings).toHaveLength(1);
       expect(warnings[0]).toMatch(/^More than one tab has the same name, or one that differs only in case/);
       expect(warnings[0]).toContain("Api reference");
@@ -558,7 +581,7 @@ test.describe("nav.json — layouts that build @visual @nav", () => {
 
   scenario("TC-15b — Fix with folder title", { files: renamed }, (portal) => {
     test("the warning is gone", () => {
-      expect(cliWarnings(portal().cliOutput)).toEqual([]);
+      expect(navWarnings(portal())).toEqual([]);
     });
 
     test("the third tab reads the folder's title", async ({ page }) => {
@@ -583,7 +606,7 @@ test.describe("nav.json — layouts that build @visual @nav", () => {
     },
     (portal) => {
       test("the warning names the Home tab and the folder's tab", () => {
-        const warnings = cliWarnings(portal().cliOutput);
+        const warnings = navWarnings(portal());
         expect(warnings).toHaveLength(1);
         expect(warnings[0]).toMatch(/^More than one tab has the same name/);
         expect(warnings[0]).toContain("folder");
@@ -621,7 +644,7 @@ test.describe("nav.json — layouts that build @visual @nav", () => {
     },
     (portal) => {
       test("no error or warning", () => {
-        expect(cliWarnings(portal().cliOutput)).toEqual([]);
+        expect(navWarnings(portal())).toEqual([]);
       });
 
       test("the plugin tab is left out", async ({ page }) => {
@@ -655,7 +678,7 @@ test.describe("nav.json — layouts that build @visual @nav", () => {
     { files: { ...nested, ...nav({ title: "Home", tabs: ["folder"] }) } },
     (portal) => {
       test("no warnings", () => {
-        expect(cliWarnings(portal().cliOutput)).toEqual([]);
+        expect(navWarnings(portal())).toEqual([]);
       });
 
       test("each folder's nav.json orders its own pages", async ({ page }) => {

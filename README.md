@@ -387,7 +387,11 @@ entry are covered by the test-v4-cli skill, not here.
   page throws `Expected component 'Mermaid' to be defined` (React error #419)
   and the shell never mounts. Generation reports no error. The route is left
   out of `config/portals.ts` rather than left failing — add it back once the
-  component is provided.
+  component is provided. A CLI that shows the HTML written in a Markdown page
+  (apimatic-cli#534) warns of it while generating, and of the `<Mermaid />` in
+  `content/index.md`, which a `.md` page reads as an HTML tag left open. Both
+  warnings come for every scenario that keeps those pages, so the nav.json
+  suite leaves them out of what it compares (`navWarnings()`).
 - **"View source points at the declared branch" is skipped.** The artifacts
   check (`tests/artifacts/petstore/artifacts.test.ts`) was switched to
   `test.skip` on 2026-11-18 because it was failing. A skipped test won't report
